@@ -5,7 +5,7 @@ FROM ${OS_IMAGE}
 
 USER root
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CLAUDE_CODE_VERSION=2.1.358
 RUN BASE=https://downloads.claude.ai/claude-code-releases \
     && case "$(dpkg --print-architecture)" in \
          amd64) CPLAT="linux-x64" ;; \
