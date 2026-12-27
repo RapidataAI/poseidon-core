@@ -1,0 +1,107 @@
+{{- /*
+The dashboard Gateway and HTTPRoute for ingress.host.
+*/}}
+{{- if .Values.ingress.enabled }}
+{{- $ns := include "poseidon.namespace" . }}
+{{- $envoy := .Values.ingress.envoy }}
+{{- $issuer := .Values.ingress.clusterIssuer }}
+{{- $http := eq (include "poseidon.sessionScheme" .) "http" }}
+{{- if and $issuer (not $http) }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: poseidon-gateway-https
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  secretName: poseidon-gateway-https
+  issuerRef:
+    name: {{ $issuer }}
+    kind: ClusterIssuer
+    group: cert-manager.io
+  dnsNames:
+    - {{ .Values.ingress.host | quote }}
+---
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: poseidon
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  gatewayClassName: {{ $envoy.gatewayClassName }}
+  listeners:
+    {{- if $http }}
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: {{ .Values.ingress.host | quote }}
+    {{- else }}
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.ingress.host | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: poseidon-gateway-https
+    {{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: poseidon-gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  parentRefs:
+    - name: poseidon
+      sectionName: {{ ternary "http" "https" $http }}
+  hostnames:
+    - {{ .Values.ingress.host | quote }}
+  rules:
+    - backendRefs:
+        - name: poseidon-gateway
+          port: {{ .Values.gateway.port }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: poseidon
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: poseidon
+  timeout:
+    {{- toYaml $envoy.clientTimeout | nindent 4 }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: poseidon-gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: poseidon-gateway
+  timeout:
+    {{- toYaml $envoy.backendTimeout | nindent 4 }}
+  {{- with $envoy.compressor }}
+  compressor:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

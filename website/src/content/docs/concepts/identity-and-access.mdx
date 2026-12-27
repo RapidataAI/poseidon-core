@@ -1,0 +1,116 @@
+---
+title: Identity, Credentials & Pull Requests
+description: How Poseidon unifies user identity across entry points, enforces fail-closed roles, keeps each person's Claude credentials their own, and opens PRs as the person who asked.
+sources:
+  - docs/design/identity.md
+  - docs/design/authz.md
+  - docs/design/model-and-credentials.md
+  - docs/design/vcs-provider.md
+  - gateway/modules/write-runs/runs/decide.go
+  - helm/poseidon/values.yaml
+---
+
+import FlowPlate from '../../../components/FlowPlate.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+Poseidon is designed so every session, git commit, pull request, and operational approval traces back to a real person—never an anonymous shared service account.
+
+## One person, linked accounts
+
+A person is one row in Poseidon's user table, keyed by an internal id. Sessions, vessels, chats, credentials and every ownership check use that id. An email address is a contact detail used to name or notify someone. It is never a key, because an address can change hands.
+
+Each account a person uses is linked to that id only by proof from both sides, never by matching an email:
+
+- **Sign-in:** your IdP's issuer and subject (`sub`) link at sign-in. A renamed email keeps everything. A new subject can claim an existing person only while that person has no sign-in from this issuer yet. An address already bound to another subject is refused, so a recycled address never inherits someone's work. The IdP must mark the email verified (`email_verified`); `gateway.oidc.trustUnverifiedEmail` opts out for an IdP that never sends the claim.
+- **OAuth connect:** a module's Connect flow (for example a VCS provider's numeric account id) links the account while you are signed in.
+- **Chat channels:** a channel that only knows its own user id takes a link code. Draw a code in **Settings › You** (8 characters, valid 10 minutes, single use) and send `link <code>` from that account. Proof always runs from your signed-in session to the channel, never the other way. **Settings › You** lists and unlinks your accounts.
+
+A message from an account nobody has linked acts for nobody.
+
+### Signing in
+
+- **Browser only:** The dashboard API accepts only the browser session cookie that sign-in sets. There are no personal API tokens and no CLI login, so signing in, adding a Claude credential and starting a chat all happen in a browser.
+- **Authentication:** The gateway runs OIDC authorization code flow with PKCE, verifies the ID token and nonce, and stores a SHA-256-hashed session token in its PostgreSQL session store. Your IdP decides who may sign in.
+- **Session revalidation:** The gateway periodically re-checks IdP refresh tokens (`gateway.oidc.session.revalidateInterval`, default 5 minutes) so revoking a user in your IdP cuts off their dashboard session on Poseidon's clock rather than waiting for long access tokens to expire.
+
+## Fail-closed platform roles
+
+Platform authorization controls who can spend compute (spawn vessels, approve write runs, manage shared settings) and who is an administrator. Code-merge authority stays on your code host.
+
+| Role | What it allows |
+| --- | --- |
+| `admin` | Every core and module capability, including approving anyone's write run and managing the deployment's shared credentials, plus everyone's roles on **Settings › Access**, org pack publishing, org secrets, maintenance mode, and org pack proposal approvals. `gateway.authz.admins` names them in Helm, with no binding needed; removing someone there takes the role away at the next start. |
+| `member` | Every core compute capability: spawning vessels, starting/forking chats, creating splits, and approving write runs **for their own sessions**. |
+| `viewer` | Read-only access: can inspect sessions and history, cannot start chats, spawn vessels, or approve write runs. |
+| *(no role)* | Anyone no binding names and Helm does not list. No access: shows a full-screen "You don't have access" screen and returns `403 no_access` on `/api/*` and `/sessions/*`. |
+
+- **Fail-closed lookup:** Any database error during role lookup refuses the request.
+- **Write-run approval is narrower than the role:** a run can be approved only by its author (the session owner) or an admin ([who may approve](../write-runs/#four-eyes-approval)).
+- **Role changes in the log:** roles change in git (role bindings) or in your IdP's groups, so their history is the git log and your IdP's audit log. See [audit trail](../../reference/security-and-architecture/#audit-trail).
+- **Nobody holds a role by default:** a person gets one only from a role binding (below) or from `gateway.authz.admins`, the way back in when no binding names you. IdP groups reach roles through bindings with a `Group` subject:
+
+```yaml
+gateway:
+  authz:
+    admins:
+      - admin@example.com
+  oidc:
+    groupsClaim: groups          # Top-level claim or dotted path (e.g. realm_access.roles)
+```
+
+- **Roles and bindings in git:** A `PoseidonRole` (in the gateway's namespace) names permissions, optionally on resources, and a `PoseidonRoleBinding` gives it, or a built-in `admin`, `member` or `viewer`, to people by email and to IdP groups (`gateway.oidc.groupsClaim`, stored at sign-in and each session re-check). A person no binding names holds no role. **Settings › Access** lists the permissions every enabled module declares, the roles, the bindings and why each person holds what.
+
+```yaml
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRole
+metadata: {name: data-ops}
+spec:
+  rules:
+    - permissions: ["write-runs.use"]
+      resources: ["mongo-write"]     # omitted = every resource
+---
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRoleBinding
+metadata: {name: data-ops}
+spec:
+  roleRef: data-ops
+  subjects: [{kind: Group, name: data-ops}]
+```
+
+  A role naming an unknown permission grants nothing: `poseidon-gateway authz lint --modules <enabled ids> <dir>` catches it in CI, the admission webhook (`gateway.authz.webhook.certManagerIssuer` or `caBundle`) refuses it on apply, and its `Ready` condition says why.
+
+  `gateway.authz.restricted` (`{"write-runs.use": ["mongo-write"]}`) keeps named resources from the built-in `member` and `viewer`, so only `admin` and a role naming them hold them.
+
+## Bring your own Claude credentials
+
+Each user connects their own Claude subscription (OAuth token) or Anthropic API key in **Settings › API keys**. Each person spends their own account, never someone else's, and every session shows whose account it spends. If a user spawns a Claude vessel without a credential configured, the gateway refuses the spawn with HTTP `428` (`missing_credentials`).
+
+- **Several Claude credentials, one default:** Each user can register multiple Claude credentials (OAuth tokens and/or API keys) with labels; the starred one is the default every new session mounts. A vessel stays pinned to its credential across wakes until someone switches it from the chat's **Logins**, and falls back to the default when its credential is removed.
+- **A chat's Logins:** The chat details list every agent login mounted in its vessel, the main one (the login its agent spends) first with a *main* badge, each with its usage where the agent reports it and a switch where its module offers one. A deployment can replace how a fresh session's Claude credential is chosen through the `claude` module's selector hook.
+- **Other providers:** Non-Claude harnesses and OpenRouter-routed models (`openrouter/<model>`) use either personal or deployment-configured keys as declared by the module that registers that harness or provider.
+
+## Version control: short-lived in-pod git, server-side human PRs
+
+Core talks to no code host directly. A **VCS provider module** (GitHub, GitLab, Forgejo, …) plugs in, and Poseidon separates **working with git inside a pod** from **opening pull requests** so a vessel pod never holds a person's long-lived credential:
+
+<FlowPlate
+  title="Two identities for one pull request"
+  steps={[
+    ['ship', 'Vessel pod', 'Requests a draft PR with its per-vessel bearer token.'],
+    ['gate', 'Gateway', 'Uses the chat author’s connected account to create the PR.'],
+    ['books', 'Code host', 'Opens the draft under the author’s identity.'],
+  ]}
+  paths={[
+    ['Vessel pod', 'Code host', 'Before the PR, clone and push use a short-lived workload token from the provider module.'],
+  ]}
+/>
+
+1. **Inside the pod (`git`):** `GET /agent/secrets` hands the vessel host-keyed, short-lived git credentials that the provider module registers. Commits go out authored by the deployment's bot (`vcs.gitAuthor`) with `Co-Authored-By` crediting the human. How narrow those tokens are, and whether they can open or merge PRs on their own, is the provider module's contract.
+2. **Opening PRs through the gateway:** When the agent finishes a branch, it calls `POST /agent/pr/open`. The gateway hands the request to the provider module, which opens a **draft PR** as the **chat author**, using the account that person connected through the module (its card under **Settings**). The credential stays in the gateway and never enters a pod.
+   - **Repository allowlist:** PRs can only target repositories under your configured namespaces (`vcs.allowedNamespaces`) or the chat author's own account (empty `allowedNamespaces` permits personal accounts only); any other target is refused with HTTP `403`.
+   - **No bot fallback:** Sessions start without a connected account. Opening a PR without one returns HTTP `428` with the provider's error code (`vcs_not_connected` unless the module names its own), and the agent asks you to connect your account. With no provider module enabled, every PR-open request is refused the same way, so the agent pushes its branch and leaves the PR to you.
+   - **Per-chat attribution:** Because one vessel can host multiple chats authored by different people, PR creation attributes the PR to the author of the calling chat—and verifies that the calling vessel actually owns that chat so an agent cannot impersonate another user.
+
+<Aside type="tip">
+  Core tracks PRs that vessels open or report, keyed by provider, repository and number. Webhook wake-ups when reviewers comment or CI fails come from the provider module.
+</Aside>

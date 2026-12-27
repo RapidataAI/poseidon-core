@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# restore in-place: after this vessel's own transcripts are back, recreate the first-run state boot pre skips.
+# restore fork <unpacked-archive> <session-key>: stage that chat's conversation as the base session's fork source.
+set -uo pipefail
+
+DATA_DIR="${DATA_DIR:-/data}"
+PROJECTS="${CLAUDE_CONFIG_DIR:-$DATA_DIR/.claude}/projects"
+# poseidon-cli-claude.sh reads the fork source from .poseidon-fork-from, slugged like a cwd.
+RESTORED=/poseidon-restored
+
+slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '-'; }
+
+recreate_first_run_dirs() {
+    mkdir -p "$PROJECTS/$(slug "$DATA_DIR/workspace")" "${PROJECTS%/projects}/sessions"
+}
+
+# The chat's transcript is the one its pane last registered, else the newest in its workdir's project dir.
+stage_fork_source() {
+    local x="$1" key="$2" entry t src=""
+    entry="$x/.poseidon-chat-stream.d/panes/$(printf '%s' "$key" | md5sum | cut -d' ' -f1)"
+    if [[ -f "$entry" ]]; then
+        t="$(head -n1 "$entry" | cut -f1)"
+        src="$x/${t#"$DATA_DIR"/}"
+    fi
+    if [[ ! -f "$src" ]]; then
+        t="$DATA_DIR/workspace"
+        [[ -n "$key" ]] && t="$DATA_DIR/sessions/$(printf '%s' "$key" | tr '.:' '--')"
+        src="$(find "$x/${PROJECTS#"$DATA_DIR"/}/$(slug "$t")" -maxdepth 1 -name '*.jsonl' \
+            -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n1 | cut -d' ' -f2-)"
+    fi
+    [[ -f "$src" ]] || return 1
+    mkdir -p "$PROJECTS/$(slug "$RESTORED")" && cp -p "$src" "$PROJECTS/$(slug "$RESTORED")/" || return 1
+    [[ -d "${src%.jsonl}" ]] && cp -Rp "${src%.jsonl}" "$PROJECTS/$(slug "$RESTORED")/"
+    mkdir -p "$DATA_DIR/workspace" && printf '%s' "$RESTORED" >"$DATA_DIR/workspace/.poseidon-fork-from" || return 1
+    basename "$src"
+}
+
+case "${1:-}" in
+    in-place) recreate_first_run_dirs ;;
+    fork) stage_fork_source "${2:?usage: restore fork <unpacked-archive> <session-key>}" "${3:-}" ;;
+    *) echo "usage: restore in-place | fork <unpacked-archive> <session-key>" >&2; exit 2 ;;
+esac

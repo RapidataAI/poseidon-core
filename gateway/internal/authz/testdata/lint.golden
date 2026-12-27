@@ -1,0 +1,6 @@
+bindings.yaml: PoseidonRoleBinding/ghost: role_not_found: spec.roleRef: no valid role typo
+bindings.yaml: PoseidonRoleBinding/shouty: bad_subject: spec.subjects[0]: a User is a lower-case email address
+roles.yaml: PoseidonRole/member: reserved_name: metadata.name: member is a built-in role
+roles.yaml: PoseidonRole/narrowed: not_resource_scoped: spec.rules[0].permissions[0]: dbexplorer.write is not checked on a resource, so the rule's resources cannot narrow it
+roles.yaml: PoseidonRole/shape: invalid: error unmarshaling JSON: while decoding JSON: json: unknown field "permission"
+roles.yaml: PoseidonRole/typo: unknown_permission: spec.rules[0].permissions[0]: write-run.use names no permission of an enabled module

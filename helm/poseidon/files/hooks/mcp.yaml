@@ -1,0 +1,31 @@
+{{- with .Module.oauthClients }}
+{{- $clients := list }}
+{{- range . }}
+{{- $clients = append $clients (dict "tokenOrigin" (.tokenOrigin | default "") "clientID" (.clientID | default "") "teamID" (.teamID | default "")) }}
+{{- end }}
+env:
+  # Entry i's secret is POSEIDON_MCP_OAUTH_CLIENT_SECRET_<i>; an entry with no clientID is skipped.
+  - name: POSEIDON_MCP_OAUTH_CLIENTS
+    value: {{ toJson $clients | quote }}
+{{- range $i, $c := . }}
+{{- if $c.clientID }}
+  - name: POSEIDON_MCP_OAUTH_CLIENT_SECRET_{{ $i }}
+    valueFrom:
+      secretKeyRef:
+        name: {{ required (printf "modules.mcp.oauthClients[%d].clientSecretName is required once clientID is set" $i) $c.clientSecretName | quote }}
+        key: {{ $c.clientSecretKey | default "client-secret" | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $ext := dig "external" dict (.Values.ingress | default dict) }}
+{{- with and $ext.enabled .Module.oauthPublicRedirectURL }}
+{{- $u := urlParse . }}
+{{- if ne $u.host $ext.host }}
+{{- fail (printf "modules.mcp.oauthPublicRedirectURL host %s must be ingress.external.host %s" $u.host $ext.host) }}
+{{- end }}
+externalExactPaths:
+  # The gateway answers this path on this host only with a 302 to its internal MCP callback.
+  - {{ $u.path | quote }}
+  # The client metadata document an authorization server fetches when our client_id is its URL.
+  - /auth/mcp/client.json
+{{- end }}

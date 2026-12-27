@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The PR body's browser-verification section, when this session drove the browser; prints nothing otherwise.
+set -uo pipefail
+rec="${DATA_DIR:-/data}/recordings"
+verified=0 has_clip=0
+[[ -f "$rec/.used" ]] && verified=1
+if compgen -G "$rec/clips/*.webm" >/dev/null 2>&1; then verified=1 has_clip=1; fi
+token="$(cat "$rec/.token" 2>/dev/null || true)"
+base="${POSEIDON_EXPOSED_URL_RECORDING:-}"
+[[ "$verified" == 1 && -n "$token" && -n "$base" ]] || exit 0
+url="${base%/}/${token}/"
+
+printf '%s\n%s\n' '<!-- poseidon-recording -->' '### 🎥 Verification recording'
+if [[ "$has_clip" == 1 ]]; then
+    printf '\n[![Browser verification recording — click to watch](%slatest.png)](%s)\n' "$url" "$url"
+fi
+printf '\n▶︎ [Watch the browser verification recording](%s)\n' "$url"
+printf '\n%s\n' '<sub>Recorded automatically by this build vessel while verifying the change. Served from the vessel for the review window — best-effort: the link is offline while the vessel sleeps and after teardown.</sub>'

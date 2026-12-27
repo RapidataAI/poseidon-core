@@ -1,0 +1,82 @@
+---
+interface Props {
+  prompt: string;
+  label?: string;
+}
+
+const { prompt, label = 'Paste into Claude Code, Codex or Cursor' } = Astro.props;
+---
+
+<div class="ps-agent-prompt not-content">
+  <div class="ps-agent-prompt-head">
+    <span class="ps-agent-prompt-label">{label}</span>
+    <button type="button" class="ps-agent-prompt-copy" data-ps-copy={prompt} aria-label="Copy prompt">Copy</button>
+  </div>
+  <p class="ps-agent-prompt-text">{prompt}</p>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-ps-copy]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(button.dataset.psCopy ?? '');
+      button.textContent = 'Copied';
+      setTimeout(() => (button.textContent = 'Copy'), 1600);
+    });
+  });
+</script>
+
+<style>
+  .ps-agent-prompt {
+    margin: 1.25rem 0 1.5rem;
+    border: 1px solid var(--ps-accent-border);
+    border-radius: 4px;
+    background: var(--ps-accent-soft);
+    overflow: hidden;
+  }
+
+  .ps-agent-prompt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.55rem 0.65rem 0.55rem 1rem;
+    border-bottom: 1px solid var(--ps-accent-border);
+  }
+
+  .ps-agent-prompt-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--ps-accent);
+  }
+
+  .ps-agent-prompt-copy {
+    flex-shrink: 0;
+    white-space: nowrap;
+    min-height: 32px;
+    padding: 0 0.9rem;
+    border: 0;
+    border-radius: 4px;
+    background: var(--ps-accent);
+    color: var(--ps-accent-ink);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .ps-agent-prompt-copy:focus-visible {
+    outline: 2px solid var(--ps-accent);
+    outline-offset: 2px;
+  }
+
+  .ps-agent-prompt-text {
+    margin: 0;
+    padding: 0.9rem 1rem 1rem;
+    font-family: var(--sl-font-mono);
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: var(--ps-text);
+    text-align: left;
+  }
+</style>

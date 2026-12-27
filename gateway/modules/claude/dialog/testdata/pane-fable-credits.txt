@@ -1,0 +1,40 @@
+
+▗▟▛███▛█▄  Claude Code v2.1.273
+ ▜██████▘  Fable 5.1 · Claude API
+  ▝▝ ▝▝    /data/workspace
+
+⚠ 1 MCP server needs authentication · run /mcp
+
+❯ reply with the single word: pong
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Fable 5.1 now uses usage credits
+
+  Fable 5.1 runs on usage credits, purchased separately from your plan.
+
+  You don't have usage credits yet.
+
+  ❯ Switch to Sonnet 5 and continue
+    Request usage credits from your admin
+
+
+  Enter to confirm · Esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

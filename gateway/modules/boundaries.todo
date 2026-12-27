@@ -1,0 +1,3 @@
+# Known boundary violations, one "<module package> -> <imported package>", "-> sql:public.<table>",
+# or "-> sql:<schema>.<table>" per line, repo-relative. The tests fail on a new edge and on a stale line.
+

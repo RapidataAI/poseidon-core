@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# title [<session-key>] [<attached-file>...]: the title pass on Claude (instruction on stdin, reply on stdout),
+# in a throwaway config dir so its transcript never lands where poseidon-chat-stream.sh relays into the chat.
+set -uo pipefail
+
+shift || true
+model="${POSEIDON_TITLE_MODEL:-claude-haiku-4-5}"
+# A session on OpenRouter titles there too, on the key it already runs on, as boot pre routes its pane.
+if [[ "${POSEIDON_PROVIDER:-}" == "openrouter" ]]; then
+    export ANTHROPIC_AUTH_TOKEN="${OPENROUTER_API_KEY:-${ANTHROPIC_AUTH_TOKEN:-}}"
+    export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-https://openrouter.ai/api}"
+    unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY
+    [[ -n "$ANTHROPIC_AUTH_TOKEN" ]] || exit 1
+    model="${POSEIDON_TITLE_MODEL:-anthropic/claude-haiku-4.5}"
+else
+    [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" || -n "${ANTHROPIC_API_KEY:-}" ]] || exit 1
+fi
+command -v claude >/dev/null 2>&1 || exit 1
+wrapped="$(cat)"
+
+title_cfg="$(mktemp -d 2>/dev/null)" || exit 1
+trap 'rm -rf "$title_cfg"' EXIT
+
+# --add-dir on a missing directory fails the run, so only attachments that arrived are granted.
+add_dir_args=()
+while IFS= read -r dir; do
+    [[ -n "$dir" ]] && add_dir_args+=(--add-dir "$dir")
+done < <(for f in "$@"; do [[ -f "$f" ]] && dirname -- "$f"; done | sort -u)
+
+# Look-ups only: the pod's gh and git credentials would let a full tool set run the prompt as a task.
+allowed=(Read Grep Glob WebFetch "Bash(gh pr view:*)" "Bash(gh pr diff:*)"
+    "Bash(gh issue view:*)" "Bash(gh repo view:*)")
+tool_args=(--tools "Read,Grep,Glob,WebFetch,Bash" --allowedTools "${allowed[@]}")
+[[ "${POSEIDON_TITLE_MODE:-}" == "retitle" ]] && tool_args=(--tools "")
+
+# Haiku rejects the 1M-context beta header.
+cd "$title_cfg" && CLAUDE_CONFIG_DIR="$title_cfg" ANTHROPIC_BETAS="" \
+    claude -p "$wrapped" \
+        --model "$model" \
+        "${tool_args[@]}" \
+        --permission-mode dontAsk \
+        --strict-mcp-config \
+        ${add_dir_args[@]+"${add_dir_args[@]}"} \
+        --output-format json 2>/dev/null \
+    | jq -r 'select(.is_error != true) | .result // empty' 2>/dev/null

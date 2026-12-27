@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "fixture-hello: $FIXTURE_GREETING ($FIXTURE_HOME)"

@@ -1,0 +1,26 @@
+# Generated from each module's Manifest.Settings: the variables core's chart renders from modules.<id>. Never edit;
+# run go test with -update-module-settings on the test that calls moduletree.Check.
+dump:
+  POSEIDON_DUMP_BACKEND:
+    kind: string
+    path: backend
+  POSEIDON_DUMP_BUCKET:
+    kind: string
+    path: bucket
+  POSEIDON_DUMP_PUBLIC_LINK_URL:
+    kind: url
+    path: publicLinkURL
+  POSEIDON_DUMP_PUBLIC_URL:
+    kind: string
+    path: publicURL
+mcp:
+  POSEIDON_MCP_OAUTH_PUBLIC_REDIRECT_URL:
+    kind: url
+    path: oauthPublicRedirectURL
+transcripts:
+  POSEIDON_TRANSCRIPTS_BACKEND:
+    kind: string
+    path: backend
+  POSEIDON_TRANSCRIPTS_BUCKET:
+    kind: string
+    path: bucket

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# suggest <system-prompt>: the Stop hook payload on stdin; asks Haiku, under that system prompt, for the
+# person's next messages after the turn in the payload's transcript, and prints its raw reply.
+set -uo pipefail
+
+system="${1:?usage: suggest <system-prompt>}"
+[[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]] || exit 1
+command -v claude >/dev/null 2>&1 || exit 1
+transcript="$(jq -r '.transcript_path // ""' 2>/dev/null)"
+[[ -n "$transcript" && -r "$transcript" ]] || exit 1
+
+# A turn that ended on a tool call or a question to the human has no reply text to answer.
+# shellcheck disable=SC2016 # jq's own variables
+LAST_TURN='
+def text: .message.content | if type == "string" then . else (map(select(.type? == "text") | .text) | join("\n")) end;
+[ .[] | select(.isSidechain != true and (.isMeta // false) == false)
+  | select(.type == "user" or .type == "assistant")
+  | {role: .type, text: (text // "")} | select(.text | gsub("\\s"; "") != "") ]
+| (map(select(.role == "user")) | last // {text: ""}) as $u
+| (map(select(.role == "assistant")) | last // {text: ""}) as $a
+| {user: ($u.text | .[0:2000]), reply: ($a.text | .[-4000:])}
+'
+turn="$(tail -n 400 "$transcript" | jq -sc "$LAST_TURN" 2>/dev/null)" || exit 1
+[[ -n "$(printf '%s' "$turn" | jq -r '.reply' 2>/dev/null)" ]] || exit 1
+prompt="$(printf '%s' "$turn" | jq -r '"<person>\n\(.user)\n</person>\n\n<agent>\n\(.reply)\n</agent>\n\nWrite the messages the person could send the agent next."')"
+
+# The owner's hooks, output style and memory would fire for or steer this call, so all are off;
+# /tmp keeps project settings out. Thinking off: it slows and inflates a short answer.
+cd /tmp && ANTHROPIC_BETAS="" MAX_THINKING_TOKENS=0 timeout 60 \
+    claude -p "$prompt" \
+        --model "${POSEIDON_SUGGEST_MODEL:-claude-haiku-4-5}" \
+        --system-prompt "$system" \
+        --settings '{"disableAllHooks":true,"alwaysThinkingEnabled":false,"outputStyle":"default","autoMemoryEnabled":false}' \
+        --tools "" \
+        --permission-mode dontAsk \
+        --strict-mcp-config \
+        --output-format json 2>/dev/null \
+    | jq -r '.result // empty' 2>/dev/null

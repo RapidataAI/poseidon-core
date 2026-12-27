@@ -1,0 +1,4 @@
+/*
+Copyright 2026 Rapidata AG.
+SPDX-License-Identifier: MIT
+*/

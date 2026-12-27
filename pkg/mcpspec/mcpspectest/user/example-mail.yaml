@@ -1,0 +1,11 @@
+url: https://mcp.mail.example.com/mcp
+auth: oauth
+title: Example Mail
+oauth:
+  authorizeURL: https://auth.mail.example.com/oauth2/authorize
+  tokenURL: https://auth.mail.example.com/oauth2/token
+  registerURL: https://auth.mail.example.com/oauth2/register
+  scopes: openid email profile offline_access
+  resource: true
+tools:
+  allow: [get_, list_, query_, search_]

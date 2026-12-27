@@ -1,0 +1,162 @@
+---
+title: FAQ
+description: Short answers on what Poseidon is, what it costs, where your code goes, how sign-in works with agent subscriptions, and how to fork or contribute.
+sources:
+  - README.md
+  - TRADEMARKS.md
+  - gateway/modules/claude/pool.go
+  - gateway/internal/usercreds/shared.go
+  - operator/internal/controller/vessel_pods.go
+  - helm/poseidon/values.yaml
+  - .github/workflows/ci.yml
+  - frontend/public/manifest.webmanifest
+---
+
+## The basics
+
+### Is Poseidon a harness?
+
+No. A harness such as Claude Code, Codex or OpenCode runs the model's loop. Poseidon runs harnesses, each in its own
+pod. Core includes Claude Code and OpenCode, and others plug in as [modules](../../concepts/harnesses-and-modules/).
+
+### How is it different from a local tool like T3 Code or the Codex app?
+
+Local tools run agents on your own machine, which is usually the better fit for one person at their desk. Poseidon
+runs them on a cluster, built for a team, and also usable by one person who wants agents running while the laptop is
+closed ([Run It for Yourself](../../self-host/solo-homelab/)). Work keeps going when your laptop sleeps, each task gets its own disk and Docker, sign-in goes through your
+identity provider, and rules, skills and MCP servers are shared through versioned packs.
+[Why Poseidon](../why-poseidon/) has the full comparison.
+
+### How much does it cost?
+
+Poseidon itself is free and MIT-licensed. You pay for the cluster it runs on, and each person pays their own model
+provider. Idle vessels sleep at 0 CPU and keep only their disk. After the retention window (14 days by default)
+the disk is deleted too. The conversation is kept in your blob storage, and Poseidon never deletes it, so
+**Restore chat** can bring a chat back. [Sizing and cost](../../self-host/kubernetes-helm/#sizing-and-cost) has worked
+example for a team of 12, and [Who pays for what](../../self-host/kubernetes-helm/#who-pays-for-what) covers model
+spend.
+
+### What do I need to run it?
+
+Kubernetes, Helm and PostgreSQL (the chart can bundle Postgres for a trial). For a team you also need an OIDC identity
+provider and, to open pull requests, a GitHub App. The [quickstart](../quickstart/) runs everything on `kind`,
+`minikube` or Docker Desktop in about five minutes. One person can keep that install running on k3s or a homelab
+without OIDC: see [Run It for Yourself](../../self-host/solo-homelab/), including what an idle install
+[reserves](../../self-host/solo-homelab/#will-it-fit-footprint-of-an-idle-install).
+
+### Can I use it from my phone?
+
+Yes, in the browser. The dashboard works on a phone and can be added to the home screen as a web app, so you can start
+a chat, answer a question or approve a run. There is no native app, and core sends no push notifications. On a
+single-person install, reach it over a private network such as a VPN rather than the public internet:
+[Reach it from your phone](../../self-host/solo-homelab/#reach-it-from-your-phone).
+
+### Is it production-ready?
+
+Poseidon is maintained by [Rapidata](https://www.rapidata.ai), where everyone uses it for their daily work. It is pre-1.0 and every merge to `main` is a release, so pin one tag, snapshot
+Postgres before upgrading, and read the
+[project status and upgrade policy](../../self-host/kubernetes-helm/#project-status-and-upgrade-policy).
+
+### Can I start a session from CI or a script?
+
+Yes, through a module rather than API tokens or a CLI. The GitHub module wakes a vessel on PR reviews and failed
+checks, and a small module of your own can take a signed webhook from CI and call the spawner:
+[Automating Poseidon](../../extend/extending-poseidon/#automating-poseidon).
+
+## Agents and subscriptions
+
+### Can I use my own subscription?
+
+Each person signs in with their own Claude subscription or API key in Settings, and only that person's vessels use it:
+
+- **Your own sign-in.** For Claude, you create a token with `claude setup-token`, which uses Anthropic's own sign-in,
+  and add it in Settings.
+- **Your own accounts only.** You may connect several accounts you own, such as a work and a personal one, and choose
+  which one a chat uses, much as local tools like T3 Code let you switch. Core never rotates between them on its own.
+- **No sharing, no pool.** A token is never shared between people, and there is no shared org pool of accounts. The
+  only key a deployment can share is an OpenRouter key.
+- **The vendor's CLI, unmodified.** Your org image installs each CLI as its vendor publishes it, and no public
+  Poseidon image contains Claude Code.
+
+Check your provider's terms for your plan.
+
+Core ships two harnesses: Claude Code and OpenCode. Other vendors' agents, such as a ChatGPT-backed CLI, come in
+through harness modules, each with its vendor's own sign-in.
+
+### Can I run Poseidon as a hosted service for other people?
+
+A deployment for your own team, each person on their own account, is the supported case. To serve outside
+customers, use API keys under your own agreement with the provider, and read the provider's terms first:
+[Anthropic consumer terms](https://www.anthropic.com/legal/consumer-terms),
+[Anthropic commercial terms](https://www.anthropic.com/legal/commercial-terms),
+[OpenAI terms of use](https://openai.com/policies/terms-of-use).
+
+### Can a teammate work in my chat?
+
+Yes. Share the chat as a collaborator. Their prompts run on your credential, so on a personal plan we recommend you
+keep vessels to yourself. Whether your plan allows others to use your account is set by your provider's terms,
+linked above.
+
+### Can I use an API key, OpenRouter or a local model?
+
+Yes. Claude Code takes an Anthropic API key in place of a subscription token. OpenCode runs on OpenRouter or on any
+self-hosted OpenAI-compatible endpoint, so you can point it at a model you run yourself.
+
+### What if a model provider disagrees with how Poseidon works?
+
+Report terms concerns as an [issue](https://github.com/RapidataAI/poseidon-core/issues), or privately as
+[SECURITY.md](https://github.com/RapidataAI/poseidon-core/blob/main/SECURITY.md) describes.
+
+## Your code and data
+
+### Does my code go to the maintainers?
+
+No. Poseidon runs entirely in your cluster and does not report to us. Code and prompts go from your vessels to the
+model providers you chose. Each agent CLI may still send its own telemetry to its vendor, which you configure in your
+org image.
+
+### Can an agent change production?
+
+That depends on the credentials you give your vessels. Poseidon supports keeping them read-only: to make a change,
+the agent proposes a one-shot script, and a person approves those exact bytes before a separate runner pod executes
+them. See [Write runs](../../concepts/write-runs/).
+
+### Can a write run require a second approver?
+
+Yes, with a short module. By default the run's author or an admin approves; a module using the refuse-only `Gate`
+hook blocks self-approval: see [Four-eyes approval](../../concepts/write-runs/#four-eyes-approval).
+
+### What can a compromised agent reach?
+
+Assume the agent can be prompt-injected. [What a compromised vessel can do by default](../../reference/security-and-architecture/#what-a-compromised-vessel-can-do-by-default)
+lists, row by row, what the chart allows out of the box and what you must turn on to restrict it, egress included.
+
+### Who can see my chats?
+
+You, the people you share a chat with, and admins. A chat you set to organization visibility is readable by your email
+domain, but readers can't send anything. See [Identity and access](../../concepts/identity-and-access/).
+
+### What happens to an idle vessel?
+
+It sleeps: the pod goes away and the disk stays, and the next message wakes it where it left off. After the retention
+window (`vessel.retentionDays`, 14 days by default) the disk is deleted. With blob storage configured, the conversation
+is archived first, and **Restore chat** brings the chat back.
+
+## Forks and contributions
+
+### Can I fork or redistribute Poseidon?
+
+Yes, under the [MIT License](https://github.com/RapidataAI/poseidon-core/blob/main/LICENSE). The license covers the
+code, not the names: don't call a fork or hosted service "Poseidon", or suggest that its maintainers run it.
+See [TRADEMARKS.md](https://github.com/RapidataAI/poseidon-core/blob/main/TRADEMARKS.md).
+
+### Can I add my own agent, page or integration without forking?
+
+Yes. Harnesses, dashboard pages, chat platforms and webhooks are modules that live in your own repository and build
+against `pkg/moduleapi` and `@poseidon/dashboard`. See [Extending Poseidon](../../extend/extending-poseidon/).
+
+### How do I contribute?
+
+Read [CONTRIBUTING.md](https://github.com/RapidataAI/poseidon-core/blob/main/CONTRIBUTING.md), then open an issue or a
+small, focused pull request. Report security problems privately as
+[SECURITY.md](https://github.com/RapidataAI/poseidon-core/blob/main/SECURITY.md) describes.

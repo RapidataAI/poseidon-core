@@ -1,0 +1,369 @@
+name: Release
+run-name: build ${{ inputs.poseidon_build || inputs.tag }}
+
+# Dispatched at refs/tags/<tag> to publish images, OCI chart, npm package, SBOM and GitHub Release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        type: string
+      poseidon_build:
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate tag
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      previous: ${{ steps.meta.outputs.previous }}
+      owner: ${{ steps.meta.outputs.owner }}
+      released: ${{ steps.meta.outputs.released }}
+    steps:
+      - name: Check ref
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$GITHUB_REF" == "refs/tags/$TAG" ]] || { echo "::error::run from refs/tags/$TAG, not $GITHUB_REF"; exit 1; }
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      # A tag dispatched twice runs in turn under the concurrency group and the later run publishes
+      # nothing. Notes diff against the previous tag that has a Release.
+      - id: meta
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          released=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && released=true
+          prev=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft | not) | .tag_name' |
+            grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | { cat; echo "$TAG"; } | sort -uV |
+            awk -v cur="$TAG" '$0 == cur { print prev; exit } { prev = $0 }')
+          {
+            echo "version=$TAG"
+            echo "previous=$prev"
+            echo "owner=${GITHUB_REPOSITORY_OWNER,,}"
+            echo "released=$released"
+          } >> "$GITHUB_OUTPUT"
+          [ "$released" = false ] || echo "::notice ::$TAG is already released; nothing to publish"
+
+  os:
+    needs: validate
+    if: needs.validate.outputs.released != 'true'
+    uses: ./.github/workflows/image.yml
+    with:
+      name: poseidon-core-os
+      version: ${{ needs.validate.outputs.version }}
+      dockerfile: images/os/Dockerfile
+      paths: "images/os/"
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  platform:
+    needs: [validate, os]
+    if: needs.validate.outputs.released != 'true'
+    uses: ./.github/workflows/image.yml
+    with:
+      name: poseidon-core-platform
+      version: ${{ needs.validate.outputs.version }}
+      dockerfile: images/platform/Dockerfile
+      build_args: OS_IMAGE=ghcr.io/${{ needs.validate.outputs.owner }}/poseidon-core-os:${{ needs.validate.outputs.version }}
+      paths: "images/platform/ images/os/ cmd/poseidon-init/ cmd/poseidon-runner/ cmd/poseidon-dind-net/ gateway/modules/claude/platform/ pkg/ internal/ vessel/ packs/ go.mod go.sum"
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  module-browser:
+    needs: [validate, os]
+    if: needs.validate.outputs.released != 'true'
+    uses: ./.github/workflows/image.yml
+    with:
+      name: poseidon-core-module-browser
+      version: ${{ needs.validate.outputs.version }}
+      dockerfile: gateway/modules/browser/image/Dockerfile
+      build_args: OS_IMAGE=ghcr.io/${{ needs.validate.outputs.owner }}/poseidon-core-os:${{ needs.validate.outputs.version }}
+      paths: "gateway/modules/browser/image/ images/os/"
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  module-claude:
+    needs: validate
+    if: needs.validate.outputs.released != 'true'
+    uses: ./.github/workflows/image.yml
+    with:
+      name: poseidon-core-module-claude
+      version: ${{ needs.validate.outputs.version }}
+      dockerfile: gateway/modules/claude/image/Dockerfile
+      paths: "gateway/modules/claude/ pkg/ go.mod go.sum"
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  module-openrouter:
+    needs: [validate, os]
+    if: needs.validate.outputs.released != 'true'
+    uses: ./.github/workflows/image.yml
+    with:
+      name: poseidon-core-module-openrouter
+      version: ${{ needs.validate.outputs.version }}
+      dockerfile: gateway/modules/openrouter/image/Dockerfile
+      build_args: OS_IMAGE=ghcr.io/${{ needs.validate.outputs.owner }}/poseidon-core-os:${{ needs.validate.outputs.version }}
+      paths: "gateway/modules/openrouter/image/ images/os/"
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  images:
+    needs: validate
+    if: needs.validate.outputs.released != 'true'
+    strategy:
+      matrix:
+        include:
+          - name: poseidon-core-gateway
+            dockerfile: gateway/Dockerfile
+            paths: "gateway/ frontend/ api/ pkg/ internal/ packs/ go.mod go.sum"
+          - name: poseidon-core-operator
+            dockerfile: Dockerfile
+            paths: "Dockerfile api/ operator/ pkg/ internal/ go.mod go.sum"
+    uses: ./.github/workflows/image.yml
+    with:
+      name: ${{ matrix.name }}
+      version: ${{ needs.validate.outputs.version }}
+      dockerfile: ${{ matrix.dockerfile }}
+      context: ${{ matrix.context || '.' }}
+      paths: ${{ matrix.paths }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+  chart:
+    needs: validate
+    if: needs.validate.outputs.released != 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      OWNER: ${{ needs.validate.outputs.owner }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.version }}
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      # The chart's version is the tag without its v; its images default to the same tag.
+      - name: OCI chart
+        run: |
+          helm package helm/poseidon --version "${VERSION#v}" --app-version "$VERSION" --destination dist
+          echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push dist/poseidon-*.tgz "oci://ghcr.io/$OWNER/poseidon-core-charts"
+      - name: Attest chart build provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/poseidon-*.tgz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chart-dist
+          path: dist/poseidon-*.tgz
+
+  npm-package:
+    needs: validate
+    if: needs.validate.outputs.released != 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.version }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: ${{ vars.NPM_REGISTRY || 'https://npm.pkg.github.com' }}
+      # A deployment installs it as "@poseidon/dashboard": "npm:<NPM_PACKAGE>@<version>".
+      - name: npm @poseidon/dashboard
+        working-directory: frontend
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.GITHUB_TOKEN }}
+          PACKAGE: ${{ vars.NPM_PACKAGE || format('@{0}/poseidon-dashboard', needs.validate.outputs.owner) }}
+        run: |
+          if [ -n "$(npm view "$PACKAGE@${VERSION#v}" version 2>/dev/null)" ]; then
+            echo "::notice ::$PACKAGE@${VERSION#v} is already published"
+            exit 0
+          fi
+          npm ci
+          cp ../LICENSE LICENSE
+          npm pkg delete private && npm pkg set name="$PACKAGE" version="${VERSION#v}"
+          npm publish
+
+  sbom:
+    needs: validate
+    if: needs.validate.outputs.released != 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.version }}
+      - name: Generate SPDX SBOM
+        run: |
+          SYFT_VERSION="1.57.2"
+          curl -sSfLo "$RUNNER_TEMP/syft.tgz" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  $RUNNER_TEMP/syft.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/syft.tgz" -C "$RUNNER_TEMP" syft
+          mkdir -p dist
+          "$RUNNER_TEMP/syft" dir:. --exclude './website' -o "spdx-json=dist/poseidon-core-${VERSION}.spdx.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-dist
+          path: dist/poseidon-core-*.spdx.json
+
+  # The deployments' build workflow (poseidon-build.yml) downloads it instead of compiling it in each job.
+  builder:
+    needs: validate
+    if: needs.validate.outputs.released != 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.version }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: cmd/poseidon-build/go.mod
+          cache: false
+      - run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -C cmd/poseidon-build -trimpath -o "$PWD/dist/poseidon-build-linux-amd64" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: builder-dist
+          path: dist/poseidon-build-linux-amd64
+
+  release:
+    needs: [validate, os, platform, module-browser, module-claude, module-openrouter, images, chart, npm-package, sbom, builder]
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      PREV_TAG: ${{ needs.validate.outputs.previous }}
+      OWNER: ${{ needs.validate.outputs.owner }}
+      IS_PRIVATE: ${{ github.event.repository.private }}
+      NPM_PACKAGE: ${{ vars.NPM_PACKAGE || format('@{0}/poseidon-dashboard', needs.validate.outputs.owner) }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: chart-dist
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom-dist
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: builder-dist
+          path: dist
+      - name: Create GitHub Release
+        run: |
+          (cd dist && sha256sum poseidon-*.tgz poseidon-core-*.spdx.json poseidon-build-linux-amd64 > SHA256SUMS)
+          args=(-f "tag_name=$VERSION")
+          [ -n "$PREV_TAG" ] && args+=(-f "previous_tag_name=$PREV_TAG")
+          gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${args[@]}" --jq '.body' > raw-notes.md
+          awk '
+            /^## What'\''s Changed/ { in_changes = 1; next }
+            /^## / { in_changes = 0; tail = tail $0 "\n"; next }
+            /^\*\*Full Changelog\*\*:/ { in_changes = 0; tail = tail "\n" $0 "\n"; next }
+            in_changes && /^\* / {
+              line = substr($0, 3)
+              if (line ~ /^feat(\([^)]*\))?!?:/) feat = feat $0 "\n"
+              else if (line ~ /^fix(\([^)]*\))?!?:/) fix = fix $0 "\n"
+              else if (line ~ /^perf(\([^)]*\))?!?:/) perf = perf $0 "\n"
+              else if (line ~ /^refactor(\([^)]*\))?!?:/) refactor = refactor $0 "\n"
+              else if (line ~ /^(docs|ci|build|test|chore)(\([^)]*\))?!?:/) maint = maint $0 "\n"
+              else other = other $0 "\n"
+              next
+            }
+            !in_changes && $0 != "" { tail = tail $0 "\n" }
+            END {
+              if (feat != "") printf "## Features\n%s\n", feat
+              if (fix != "") printf "## Bug Fixes\n%s\n", fix
+              if (perf != "") printf "## Performance\n%s\n", perf
+              if (refactor != "") printf "## Refactoring\n%s\n", refactor
+              if (maint != "") printf "## Maintenance & Docs\n%s\n", maint
+              if (other != "") printf "## Other Changes\n%s\n", other
+              if (tail != "") printf "%s", tail
+            }
+          ' raw-notes.md > release-notes.md
+          cat >> release-notes.md <<EOF
+
+          ## Artifacts
+
+          - **Images:** \`ghcr.io/${OWNER}/poseidon-core-{os,platform,gateway,operator,module-browser,module-claude,module-openrouter}:${VERSION}\`
+          - **Helm chart:** \`oci://ghcr.io/${OWNER}/poseidon-core-charts/poseidon:${VERSION#v}\`
+          - **Dashboard package:** \`${NPM_PACKAGE}@${VERSION#v}\`
+          - **Builder:** \`poseidon-build-linux-amd64\`, which \`.github/workflows/poseidon-build.yml\` downloads
+          - **SBOM & checksums:** attached (\`poseidon-core-${VERSION}.spdx.json\`, \`SHA256SUMS\`)
+          EOF
+          if [ "$IS_PRIVATE" != "true" ]; then
+            cat >> release-notes.md <<EOF
+
+          ## Verification
+
+          \`\`\`bash
+          gh attestation verify "oci://ghcr.io/${OWNER}/poseidon-core-gateway:${VERSION}" --repo "${GITHUB_REPOSITORY}"
+          gh attestation verify "poseidon-${VERSION#v}.tgz" --repo "${GITHUB_REPOSITORY}"
+          \`\`\`
+          EOF
+          fi
+          gh release create "$VERSION" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$VERSION" \
+            --notes-file release-notes.md

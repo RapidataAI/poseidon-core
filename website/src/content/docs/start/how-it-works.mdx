@@ -1,0 +1,88 @@
+---
+title: How Poseidon Works
+description: A plain-English overview of Poseidon's workflow, its four core components, how prompts survive sleep/wake, and how chats, vessels, and tracked work relate.
+sources:
+  - README.md
+  - docs/design/vessel-runtime.md
+  - docs/design/harness-boundary.md
+  - docs/design/chat.md
+  - docs/design/vcs-provider.md
+---
+
+import FlowPlate from '../../../components/FlowPlate.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+From an engineer's point of view, Poseidon works like a chat app connected to dedicated cloud devboxes: you open the web dashboard, describe a task, watch the agent work (or step into its live browser terminal), and review the draft pull request it opens under your own account (with a VCS provider module installed). When you stop messaging it, the container shuts down to save compute while your workspace disk stays waiting for your next reply.
+
+Under the hood, Poseidon splits control-plane authority from ephemeral execution. Long-lived secrets, OIDC sessions, pack revisions, and human approvals stay in the **gateway** and **PostgreSQL**; code execution happens inside short-lived **vessel** pods reconciled by the **operator**.
+
+## The four core pieces
+
+<FlowPlate
+  title="From browser to vessel"
+  steps={[
+    ['gate', 'Gateway', 'The Go service embeds the React dashboard and creates or patches a Vessel CR.'],
+    ['beacon', 'Operator', 'Watches the Vessel resource and creates, sleeps or wakes the pod.'],
+    ['ship', 'Vessel pod', 'Runs the agent CLI in tmux with ttyd in the sessions namespace.'],
+  ]}
+  paths={[
+    ['Gateway', 'PostgreSQL', 'Stores chats, packs, runs and users.'],
+    ['Gateway', 'Optional blob store', 'Stores transcripts, file dumps and the pack cache.'],
+    ['Vessel CR', 'Operator', 'The operator watches the poseidon.codes/v1alpha1 resource.'],
+    ['Packs', 'Vessel pod', 'poseidon-init sets up packs, MCP, the environment and audit proxy.'],
+    ['Pod', 'Workspace', 'A session PVC backs /data. Non-profiled pods also include Docker-in-Docker.'],
+    ['Pod', 'Gateway', 'The agent uses a per-vessel token. The optional write-run sidecar uses its service account token.'],
+  ]}
+/>
+
+| Piece | Responsibility |
+| --- | --- |
+| **Gateway** | Public HTTPS entrypoint serving the embedded React dashboard, OIDC login, dashboard APIs, vessel callbacks, write-run handoffs, and all enabled feature modules. |
+| **Operator** | Kubernetes operator reconciling `Vessel` resources: creates pods, PVCs, Services, and Ingresses; delivers queued prompts; idles pods to sleep; wakes them on demand. |
+| **Vessel** | One isolated pod per session in a dedicated sessions namespace. Composed of your **org image** (`FROM poseidon-os`) plus the read-only **`poseidon-platform`** tree mounted at `/opt/poseidon`. |
+| **Packs** | Versioned skills, rules, MCP definitions, and profiles layered `platform → modules → org → user`, pinned as an immutable snapshot at vessel spawn. |
+
+Nothing ships to engineers' laptops. The dashboard streams chat replies live and opens the vessel's `tmux` session in the browser.
+
+## Life of a prompt
+
+When you open the dashboard and send your first message:
+
+1. **Admission & persistence:** The gateway authenticates your OIDC session, checks your platform role, verifies you have a registered Claude credential, snapshots your current `org` and `user` pack revisions, and records the chat and vessel in PostgreSQL.
+2. **Vessel creation:** The gateway creates a `Vessel` resource in the sessions namespace, separate from the control-plane namespace.
+3. **Pod boot:** The operator provisions a `ReadWriteOnce` persistent volume (4 GiB default, expandable online up to 50 GiB), a Service, an authenticated session Ingress, and the pod itself.
+4. **Workspace bootstrap:** Inside the pod, `poseidon-init` fetches the pinned pack bundle, verifies its content hash, installs rules and skills, renders MCP configs, loads fresh layered secrets into memory-backed `/run/poseidon/env` (never on the PVC), and starts an authenticating proxy in front of the browser terminal and web editor.
+5. **Agent execution & callbacks:** The agent CLI starts in `tmux` on your opening prompt. Lifecycle hooks report turn activity, tool calls ("What I did"), and streamed replies back to the gateway using a per-vessel bearer token minted for that pod.
+6. **Pull request or write run:** When ready to ship code, the agent pushes with a short-lived git token and asks the gateway to open a **draft PR server-side as the vessel's owner**. Both come from a VCS provider module (core ships `github`, see [Connect GitHub](../../self-host/github/)); without one, the agent pushes its branch and you open the PR yourself. If it needs a non-committable operational action, it proposes a **write run** for human approval.
+
+<Aside type="note" title="On the local quickstart">
+  The [local quickstart](../quickstart/) runs the same steps with three differences: you sign in as the local admin instead of through OIDC, there is no browser terminal (it needs a session subdomain, `vessel.baseDomain`), so you follow the agent in the chat, and step 6 has no VCS module to open pull requests with.
+</Aside>
+
+## Reliable prompt delivery
+
+Delivering follow-up messages into an interactive terminal agent can fail if a pod sleeps or restarts mid-paste. Poseidon splits **delivery** from **confirmation**:
+
+<FlowPlate
+  title="Prompt delivery"
+  steps={[
+    ['scroll', 'Pending', 'The gateway queues the follow-up prompt.'],
+    ['gears', 'Submitted', 'The operator delivers it through the pane or harness protocol.'],
+    ['lamp', 'Observed', 'The harness writes a receipt to the PVC once the prompt enters the turn.'],
+  ]}
+/>
+
+- Every queued prompt moves `Pending → Submitted → Observed` against a receipt written to the session's PVC—never trusting an exit code alone.
+- If the vessel is **Sleeping**, sending a prompt automatically triggers the operator to recreate the pod against the existing PVC and drain the queue once the harness is ready.
+
+## Chats, vessels, and tracked work
+
+Poseidon keeps three concepts deliberately separate so casual conversations never clutter engineering work queues:
+
+- **Chat:** A conversation thread with its own title, personal unread state, completion flag (**Mark as done**), and share permissions. One vessel can host a main chat plus forked sibling chats.
+- **Vessel:** The Kubernetes execution environment (pod + persistent disk + browser terminal).
+- **Tracked work:** A vessel is **not** tracked work merely because someone talked to it. It becomes tracked work only when it earns it—by opening a pull request, proposing a fleet split, or being explicitly tracked by a human or module.
+
+## Trust boundaries in brief
+
+Inside the vessel pod, the agent runs with tool permissions bypassed so it can work unattended. Real security therefore lives **outside the agent container**: long-lived write credentials, OAuth refresh tokens, and user GitHub tokens stay on the gateway (or are handed only to an approved write-run runner), never at rest in the agent shell. See [Security Model & Architecture](../../reference/security-and-architecture/) for the complete threat model and hardening checklist.

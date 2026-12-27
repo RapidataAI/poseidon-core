@@ -1,0 +1,81 @@
+# Quickstart / evaluation values for any local or small Kubernetes cluster
+# (kind, minikube, k3s, Docker Desktop, or a private cluster without a LoadBalancer).
+#
+# Prerequisites:
+#   Supply pullable images (values.yaml defaults to bare local names):
+#     - Set images.{gateway,operator,platform}.repository, images.modules.repository, and global.imageTag to published release images
+#       (or build/load them into kind/minikube locally)
+#     - For Claude Code (enabled below): build an org vessel image (see examples/org/image/) and set
+#       images.vessel.repository + images.vessel.tag
+#     - Or run OpenCode (MIT) with no custom org image: set images.vessel.repository=<registry>/poseidon-core-os,
+#       modules.claude.enabled=false, modules.openrouter.enabled=true, and gateway.defaultHarness=opencode
+#
+# Install:
+#   helm upgrade --install poseidon helm/poseidon \
+#     -n poseidon --create-namespace \
+#     -f helm/poseidon/values-quickstart.yaml \
+#     --set global.imageTag=<release-tag> \
+#     --set images.gateway.repository=<registry>/poseidon-core-gateway \
+#     --set images.operator.repository=<registry>/poseidon-core-operator \
+#     --set images.platform.repository=<registry>/poseidon-core-platform \
+#     --set 'images.modules.repository=<registry>/poseidon-core-module-{id}' \
+#     --set images.vessel.repository=<your-org-image> \
+#     --set images.vessel.tag=<org-tag>
+#
+# Access (no DNS, Ingress, or cert-manager required). Chats run through the dashboard; without vessel.baseDomain
+# a vessel has no terminal or port subdomains, and /sessions/<id>/ only shows its status page:
+#   kubectl -n poseidon port-forward svc/poseidon-gateway 8080:8080
+#   kubectl -n poseidon get secret poseidon-local-auth -o jsonpath='{.data.POSEIDON_LOCAL_AUTH_PASSWORD}' | base64 -d
+#
+# For production, replace this file with managed Postgres (postgresql.enabled: false),
+# OIDC (gateway.oidc.enabled: true), vessel.baseDomain, and vessel.dind.mode: gvisor.
+
+global:
+  # Let Helm's --create-namespace manage the release namespace instead of rendering a Namespace object.
+  createNamespace: false
+
+secrets:
+  mode: existing
+
+ingress:
+  provider: generic
+
+postgresql:
+  enabled: true
+  storage:
+    size: 4Gi
+
+modules:
+  claude:
+    enabled: true
+
+gateway:
+  replicas: 1
+  packs:
+    org: local
+  publicURL: http://localhost:8080
+  localAuth:
+    enabled: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+operator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+vessel:
+  # Privileged DinD works on clusters without a gVisor RuntimeClass (kind, minikube, Docker Desktop).
+  dind:
+    mode: privileged
+  agentCpuRequest: "500m"
+  agentMemoryRequest: "1Gi"

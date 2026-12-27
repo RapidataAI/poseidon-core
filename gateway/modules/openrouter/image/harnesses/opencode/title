@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# title [<session-key>] [<attached-file>...]: the title pass on the chat's own model (instruction on
+# stdin, reply on stdout), on a private server with throwaway config so its plugin never relays it into the chat.
+set -uo pipefail
+
+session_key="${1:-}"
+shift || true
+DATA_DIR="${DATA_DIR:-/data}"
+MOD="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+command -v opencode >/dev/null 2>&1 || exit 1
+wrapped="$(cat)"
+
+title_cfg="$(mktemp -d 2>/dev/null)" || exit 1
+trap 'rm -rf "$title_cfg"' EXIT
+mkdir -p "$title_cfg/config/opencode" "$title_cfg/work"
+
+file_args=()
+for f in "$@"; do [[ -f "$f" ]] && file_args+=(--file "$f"); done
+
+# The session's own model comes from its workdir (the operator's session naming).
+wd="${DATA_DIR}/workspace" m=""
+[[ -n "$session_key" ]] && wd="${DATA_DIR}/sessions/${session_key//[.:]/-}"
+for f in "$wd/.poseidon-model-active" "$wd/.poseidon-model"; do
+    [[ -z "$m" && -f "$f" ]] && m="$(tr -d '[:space:]' < "$f" 2>/dev/null)"
+done
+m="$("$MOD"/bin/poseidon-opencode-deliver.sh model-id "${m:-${OPENCODE_MODEL:-${POSEIDON_MODEL:-}}}" 2>/dev/null)" || exit 1
+[[ "$m" != openrouter/* || -n "${OPENROUTER_API_KEY:-}" ]] || exit 1
+providers="$("$MOD"/bin/poseidon-opencode-deliver.sh provider-config 2>/dev/null)" || exit 1
+
+# Look-ups only: edits, shell and sub-agents are denied.
+jq -n --arg model "$m" --argjson providers "$providers" '{"$schema": "https://opencode.ai/config.json",
+    autoupdate: false, share: "disabled", model: $model,
+    permission: {edit: "deny", bash: "deny", task: "deny", webfetch: "allow"}} + $providers' \
+    > "$title_cfg/config/opencode/opencode.json"
+
+(cd "$title_cfg/work" && HOME="$title_cfg" XDG_CONFIG_HOME="$title_cfg/config" XDG_DATA_HOME="$title_cfg/data" \
+    XDG_STATE_HOME="$title_cfg/state" XDG_CACHE_HOME="$title_cfg/cache" \
+    timeout 150 opencode run --standalone --format json ${file_args[@]+"${file_args[@]}"} -- "$wrapped" 2>/dev/null) \
+    | jq -rj 'select(.type == "text") | .part.text // empty' 2>/dev/null

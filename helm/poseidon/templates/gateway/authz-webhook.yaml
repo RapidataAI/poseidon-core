@@ -1,0 +1,58 @@
+{{- if include "poseidon.authzWebhook" . }}
+{{- $ns := include "poseidon.namespace" . }}
+{{- $w := .Values.gateway.authz.webhook }}
+{{- if $w.certManagerIssuer }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: poseidon-gateway-webhook
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  secretName: {{ $w.secretName }}
+  issuerRef:
+    name: {{ $w.certManagerIssuer }}
+    kind: ClusterIssuer
+    group: cert-manager.io
+  dnsNames:
+    - poseidon-gateway.{{ $ns }}.svc
+---
+{{- end }}
+# Refuses a role or binding the gateway's catalog would not honour; while the gateway is down, changes wait.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: poseidon-authz-{{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  {{- if $w.certManagerIssuer }}
+  annotations:
+    cert-manager.io/inject-ca-from: {{ $ns }}/poseidon-gateway-webhook
+  {{- end }}
+webhooks:
+  - name: authz.poseidon.codes
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 5
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns }}
+    rules:
+      - apiGroups: ["poseidon.codes"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["poseidonroles", "poseidonrolebindings"]
+    clientConfig:
+      service:
+        name: poseidon-gateway
+        namespace: {{ $ns }}
+        port: 9443
+        path: /authz/admit
+      {{- with $w.caBundle }}
+      caBundle: {{ . }}
+      {{- end }}
+{{- end }}

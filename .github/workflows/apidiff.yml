@@ -1,0 +1,38 @@
+name: Module API
+
+# Its own workflow so adding or removing the breaking label re-runs only this check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: apidiff-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  apidiff:
+    name: Module API compatibility
+    runs-on: ${{ (github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # A deliberate break carries the breaking label; extras and hub migrate their callers in the same wave.
+      - if: ${{ !contains(github.event.pull_request.labels.*.name, 'breaking') }}
+        run: make apidiff
+      - if: ${{ contains(github.event.pull_request.labels.*.name, 'breaking') }}
+        env:
+          APIDIFF: ${{ github.workspace }}/bin/apidiff
+        run: |
+          make apidiff-bin
+          status=0
+          ./hack/apidiff/check.sh || status=$?
+          [ "$status" -eq 3 ] && echo "::warning::Incompatible API change accepted by the breaking label." && exit 0
+          exit "$status"

@@ -1,0 +1,7 @@
+apiVersion: v2
+name: poseidon
+description: Kubernetes-native AI coding agent orchestrator — web dashboard, gateway, operator and ephemeral agent vessels
+type: application
+# The release workflow packages this chart as the release tag without its v, appVersion the tag itself.
+version: 0.3.0
+appVersion: "latest"

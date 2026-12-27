@@ -1,0 +1,105 @@
+version: "2"
+run:
+  allow-parallel-runners: true
+linters:
+  default: none
+  enable:
+    - copyloopvar
+    - dupl
+    - errcheck
+    - ginkgolinter
+    - goconst
+    - gocyclo
+    - govet
+    - ineffassign
+    - lll
+    - modernize
+    - misspell
+    - nakedret
+    - prealloc
+    - revive
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+  settings:
+    errcheck:
+      # Idiomatic fire-and-forget calls whose error is conventionally ignored:
+      # terminal/response writes, deferred resource close, best-effort cleanup,
+      # and deferred tx rollback (which returns ErrTxClosed after a commit).
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (*text/tabwriter.Writer).Flush
+        - (*encoding/json.Encoder).Encode
+        - (io.Closer).Close
+        - os.Remove
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+    goconst:
+      # At the default 3 this fires on Kubernetes and compose object construction,
+      # where sibling files legitimately repeat a label key or an env var name.
+      min-occurrences: 5
+      # JSON response keys. They are the wire vocabulary of an HTTP handler, and
+      # reading `"error"` at the call site beats resolving a constant.
+      ignore-string-values: ['^(error|items)$']
+    revive:
+      rules:
+        - name: comment-spacings
+        - name: import-shadowing
+    modernize:
+      disable:
+        - omitzero
+        # newexpr rewrites the boolPtr/int64Ptr helpers into `new(x)`, which
+        # this ruleset then reports back as 7 govet + 3 unused (v2.13.2).
+        - newexpr
+        # embedlit (Go 1.27) flattens every `ObjectMeta: metav1.ObjectMeta{...}`; the nested
+        # literal is the Kubernetes idiom and says which embedded type a field belongs to.
+        - embedlit
+  exclusions:
+    generated: lax
+    rules:
+      - linters:
+          - lll
+        path: api/*
+      - linters:
+          - dupl
+          - lll
+        path: internal/*
+      # Test code legitimately trips the complexity/duplication/style/perf
+      # heuristics (table-driven round-trips, repeated fixture literals, ignored
+      # errors on best-effort teardown, helpers with intentionally-flexible
+      # signatures). Correctness linters (staticcheck, govet, ineffassign,
+      # unused, revive, …) still run on tests.
+      # goconst is listed here because its non-test reports are still driven by
+      # a package-wide count that includes test files; suppressing test reports
+      # keeps fixture repetition out of the results (genuine non-test repeats are
+      # extracted into constants in the source).
+      - linters:
+          - gocyclo
+          - dupl
+          - goconst
+          - errcheck
+          - lll
+          - unparam
+          - prealloc
+        path: _test\.go
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+      # A local `npm install` in frontend/ drops vendored Go sources into
+      # node_modules (e.g. flatted/golang), which are not ours to lint. CI never
+      # sees them (it lints a fresh checkout), so without this a developer who
+      # built the SPA gets findings they cannot fix.
+      - frontend/node_modules
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

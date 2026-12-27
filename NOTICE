@@ -1,0 +1,27 @@
+Poseidon
+Copyright 2026 Rapidata AG
+Poseidon is maintained by Rapidata (https://www.rapidata.ai).
+
+This product is licensed under the MIT License (see LICENSE).
+
+Third-party components
+----------------------
+
+The container images redistribute third-party software under its own
+licenses:
+
+- Gateway and operator images: Go binaries that statically link the Go
+  modules listed in go.mod, on a distroless base. The gateway also embeds the
+  dashboard, built from the npm packages in frontend/package-lock.json.
+- Platform image (images/platform, mounted at /opt/poseidon): carries the
+  license texts of ttyd, ripgrep, JetBrains Mono and Fontsource under
+  /opt/poseidon/share/LICENSES/.
+- OS image (images/os): built on debian:bookworm-slim. The Debian packages it
+  installs keep their copyright files under /usr/share/doc/<package>/, and
+  their source is available from the Debian archive. It also installs gh,
+  kubectl, Node.js, uv and a uv-managed Python under their own licenses.
+- openrouter module image: carries its harness's license under
+  /opt/poseidon-modules/openrouter/share/LICENSES/.
+- browser module image: Chromium, @playwright/mcp and Playwright's ffmpeg
+  build, shared libraries copied from Debian packages, and Noto fonts, under
+  their own licenses.

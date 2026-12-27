@@ -1,0 +1,30 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: poseidon-gateway
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  {{- $ext := .Values.ingress.external }}
+  {{- if and $ext.enabled (include "poseidon.gkeIngress" .) }}
+  annotations:
+    cloud.google.com/backend-config: '{"default":"poseidon-gateway"}'
+    # GKE stops adding this by default once NetworkPolicy is enforced, and a gce Ingress cannot use a bare ClusterIP.
+    cloud.google.com/neg: '{"ingress":true}'
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.gateway.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+    {{- if include "poseidon.authzWebhook" . }}
+    - port: 9443
+      targetPort: webhook
+      protocol: TCP
+      name: webhook
+    {{- end }}
+  selector:
+    app.kubernetes.io/name: poseidon-gateway

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Claude Code boot: pre checks the pane's auth and keeps Claude's first-run state on the PVC; post writes
+# the owner's output style and starts the transcript tailer before the pane spawns.
+set -euo pipefail
+
+BIN="${POSEIDON_BIN:-/opt/poseidon/bin}"
+LIBEXEC="$(cd "$(dirname "$(readlink -f "$0")")/../../libexec" && pwd)"
+DATA_DIR="${DATA_DIR:-/data}"
+CONFIG_DIR="${DATA_DIR}/.claude"
+
+# write_credentials stores the env token for `claude -p`, since tools and hooks never see it (user:inference
+# only). Only claudeAiOauth is rewritten, dropped without a token; other grants in this file are kept.
+write_credentials() {
+    local tok="$1" creds="$CONFIG_DIR/.credentials.json" prev
+    prev="$(jq -c 'objects' "$creds" 2>/dev/null || true)"
+    [[ -n "$tok" || -n "$prev" ]] || return 0
+    (umask 077 && jq -n --argjson prev "${prev:-null}" --arg tok "$tok" \
+        '($prev // {} | del(.claudeAiOauth)) + if $tok == "" then {} else {claudeAiOauth: {accessToken: $tok,
+            refreshToken: null, expiresAt: null, scopes: ["user:inference"]}} end' >"$creds.tmp")
+    mv -f "$creds.tmp" "$creds"
+    echo "INFO: Claude credentials updated at $creds"
+}
+
+boot_pre() {
+    mkdir -p "$CONFIG_DIR"
+    printf 'CLAUDE_CONFIG_DIR=%q\nPOSEIDON_WRAPPER=%q\n' "$CONFIG_DIR" "$LIBEXEC/poseidon-cli-claude.sh" >>"$POSEIDON_HARNESS_ENV"
+    printf '%s\n' DISABLE_AUTOUPDATER=1 CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=550000 >>"$POSEIDON_HARNESS_ENV"
+    if [[ "${POSEIDON_PROVIDER:-}" == "openrouter" ]]; then
+        if [[ -z "${OPENROUTER_API_KEY:-}" ]]; then
+            echo "ERROR: an OpenRouter-backed session requires OPENROUTER_API_KEY (a personal key in Settings, or the deployment's shared one)" >&2
+            exit 1
+        fi
+        # Unset Claude auth and Anthropic betas in the cli-env snapshot so the pane only hits OpenRouter.
+        printf 'ANTHROPIC_AUTH_TOKEN=%q\nunset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_BETAS\n' \
+            "$OPENROUTER_API_KEY" >>"$POSEIDON_HARNESS_ENV"
+        echo "INFO: openrouter provider — Claude Code pointed at ${ANTHROPIC_BASE_URL:-https://openrouter.ai/api}"
+        write_credentials ""
+    elif [[ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" && -z "${ANTHROPIC_API_KEY:-}" ]]; then
+        echo "ERROR: neither CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY is set" >&2
+        exit 1
+    else
+        write_credentials "${CLAUDE_CODE_OAUTH_TOKEN:-}"
+    fi
+
+    # Persist $HOME/.claude.json on the PVC; poseidon-init merges the wizard-skip values after .mcp.json.
+    local home_state="$HOME/.claude.json" pvc_state="${DATA_DIR}/agent/.claude.json"
+    mkdir -p "$(dirname "$pvc_state")"
+    if [[ -f "$home_state" && ! -L "$home_state" ]]; then
+        if [[ ! -f "$pvc_state" ]]; then
+            mv "$home_state" "$pvc_state"
+        else
+            rm "$home_state"
+        fi
+    fi
+    [[ -f "$pvc_state" ]] || echo '{}' > "$pvc_state"
+    ln -sfn "$pvc_state" "$home_state"
+
+    # A first boot pre-seeds the state dirs whose absence makes the first REPL attach show first-run dialogs.
+    if [[ ! -f "${DATA_DIR}/.poseidon-cli-initialized" ]]; then
+        local ws="${DATA_DIR}/workspace"
+        if ! mkdir -p "${CONFIG_DIR}/projects/${ws//\//-}" "${CONFIG_DIR}/sessions"; then
+            echo "WARN: claude state pre-seed failed — first REPL attach may show first-run dialogs" >&2
+            echo 'POSEIDON_CLI_PRESEED_FAILED=1' >>"$POSEIDON_HARNESS_ENV"
+        fi
+    fi
+}
+
+# write_output_style materializes the owner's output style for Claude Code; a style no pack ships any
+# more must not linger as the file Claude Code still loads.
+write_output_style() {
+    local name body description dir tmp
+    name="$("$BIN"/poseidon-output-style.sh --name 2>/dev/null)" || return 0
+    if ! body="$("$BIN"/poseidon-output-style.sh --body 2>/dev/null)"; then
+        rm -f "$CONFIG_DIR/output-styles/$name.md" "$HOME/.claude/output-styles/$name.md"
+        return 0
+    fi
+    description="$("$BIN"/poseidon-output-style.sh --description 2>/dev/null)"
+    # Both paths a claude launch may read, mirroring write_claude_settings.
+    for dir in "$CONFIG_DIR" "$HOME/.claude"; do
+        mkdir -p "$dir/output-styles" || continue
+        tmp="$dir/output-styles/.$name.md.$$"
+        {
+            printf -- '---\nname: %s\ndescription: %s\n---\n\n' "$name" "$(jq -Rn --arg d "$description" '$d')"
+            printf '%s\n' "$body"
+        } > "$tmp" && mv "$tmp" "$dir/output-styles/$name.md" || true
+    done
+}
+
+boot_post() {
+    write_output_style
+    # The tailer starts before the pane so its baseline snapshot runs over the empty project dir.
+    ( cd "${DATA_DIR}/workspace" && exec "$LIBEXEC"/poseidon-chat-stream.sh ) &
+}
+
+case "${1:-}" in
+    pre) boot_pre ;;
+    post) boot_post ;;
+    *) echo "boot: stage ${1:-} is unsupported" >&2; exit 64 ;;
+esac

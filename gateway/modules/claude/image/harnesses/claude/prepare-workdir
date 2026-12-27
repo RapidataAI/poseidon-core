@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# prepare-workdir <workdir>: ready a new per-chat workdir for Claude Code before its pane launches there.
+set -uo pipefail
+
+workdir="${1:?usage: prepare-workdir <workdir>}"
+DATA_DIR="${DATA_DIR:-/data}"
+ws="${DATA_DIR}/workspace"
+
+# --dangerously-skip-permissions does not bypass folder trust: an untrusted cwd blocks on the trust
+# dialog and the delivered prompt never runs. Either state file may be the one claude reads.
+seed_workdir_trust() {
+    local target tmp_file
+    command -v jq >/dev/null 2>&1 || return 0
+    for target in "$HOME/.claude.json" "${CLAUDE_CONFIG_DIR:-${DATA_DIR}/.claude}/.claude.json"; do
+        mkdir -p "$(dirname "$target")"
+        [[ -f "$target" ]] || echo '{}' > "$target"
+        tmp_file=$(mktemp)
+        if jq --arg proj "$workdir" '
+          .projects = ((.projects // {}) | .[$proj] = ((.[$proj] // {}) + {
+            hasTrustDialogAccepted:        true,
+            hasCompletedProjectOnboarding: true,
+            enableAllProjectMcpServers:    true
+          }))
+        ' "$target" > "$tmp_file"; then
+            mv "$tmp_file" "$target" || true
+        fi
+        rm -f "$tmp_file"
+    done
+}
+
+# Claude Code follows neither a symlinked rules dir nor symlinked rule files, so rules are copied.
+link_workspace_context() {
+    [[ "$workdir" -ef "$ws" ]] && return 0
+    if [[ ! -e "$workdir/.claude/rules" && -d "$ws/.claude/rules" ]]; then
+        mkdir -p "$workdir/.claude" && cp -R "$ws/.claude/rules" "$workdir/.claude/rules"
+    fi
+    if [[ ! -e "$workdir/.claude/skills" && -d "$ws/.claude/skills" ]]; then
+        mkdir -p "$workdir/.claude" && ln -s "$ws/.claude/skills" "$workdir/.claude/skills"
+    fi
+    return 0
+}
+
+seed_workdir_trust
+link_workspace_context

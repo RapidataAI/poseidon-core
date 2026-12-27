@@ -1,0 +1,54 @@
+{
+  "action": "completed",
+  "check_run": {
+    "id": 1001,
+    "name": "visual (widgets)",
+    "head_sha": "0123456789abcdef0123456789abcdef01234567",
+    "html_url": "https://github.com/example-org/widgets/actions/runs/2001/job/1001",
+    "details_url": "https://github.com/example-org/widgets/actions/runs/2001/job/1001",
+    "status": "completed",
+    "conclusion": "success",
+    "started_at": "2026-11-06T13:42:03Z",
+    "completed_at": "2026-11-06T13:57:10Z",
+    "check_suite": {
+      "id": 3001,
+      "head_branch": "feat/add-widget",
+      "head_sha": "0123456789abcdef0123456789abcdef01234567",
+      "status": "in_progress",
+      "conclusion": null,
+      "app": {
+        "id": 15368,
+        "slug": "github-actions",
+        "name": "GitHub Actions"
+      }
+    },
+    "app": {
+      "id": 15368,
+      "slug": "github-actions",
+      "name": "GitHub Actions"
+    },
+    "pull_requests": [
+      {
+        "number": 42,
+        "head": {
+          "ref": "feat/add-widget",
+          "sha": "0123456789abcdef0123456789abcdef01234567"
+        },
+        "base": {
+          "ref": "main"
+        }
+      }
+    ]
+  },
+  "repository": {
+    "full_name": "example-org/widgets",
+    "private": true
+  },
+  "organization": {
+    "login": "example-org"
+  },
+  "sender": {
+    "login": "github-actions[bot]",
+    "type": "Bot"
+  }
+}

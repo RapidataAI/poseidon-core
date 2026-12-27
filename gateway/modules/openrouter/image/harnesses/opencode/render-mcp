@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The MCP servers on stdin become opencode.json's `mcp` key, sorted by id, each ${VAR} as {env:VAR}; its other
+# keys stay.
+set -euo pipefail
+
+cfg="${DATA_DIR:-/data}/.opencode/config/opencode.json"
+tmp="$(mktemp "$cfg.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+jq --slurpfile servers /dev/stdin '
+    def envrefs: to_entries | sort_by(.key)
+        | map(.value |= gsub("\\$\\{(?<v>[A-Za-z_][A-Za-z0-9_]*)\\}"; "{env:\(.v)}")) | from_entries;
+    .mcp = ($servers[0] // [] | sort_by(.id) | map({key: .id, value: (
+        if (.url // "") != "" then
+            {type: "remote", url, enabled: true} + (if (.headers // {}) == {} then {} else {headers: (.headers | envrefs)} end)
+        else
+            {type: "local", command: ([.command] + (.args // [])), enabled: true}
+                + (if (.env // {}) == {} then {} else {environment: (.env | envrefs)} end)
+        end)}) | from_entries)' "$cfg" >"$tmp"
+mv -f "$tmp" "$cfg"

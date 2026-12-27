@@ -1,0 +1,814 @@
+{{- define "poseidon.gatewayDeployment" -}}
+{{- $hooks := include "poseidon.moduleHooks" . | fromJson -}}
+{{- $_ := list (include "poseidon.externalSecrets" .) (include "poseidon.gkeIngress" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poseidon-gateway
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+  {{- $reload := list }}
+  {{- range $id, $m := include "poseidon.moduleViews" . | fromJson }}
+  {{- $reload = concat $reload (include "poseidon.loadedConfigMaps" (concat ($m.envFrom | default list) ($m.env | default list) ($m.volumes | default list) (dig "init" "envFrom" list $m) (dig "init" "env" list $m)) | fromJsonArray) }}
+  {{- end }}
+  {{- with include "poseidon.annotations" (list .Values.gateway.annotations $reload) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+{{- $blobs := include "poseidon.gatewayBlobBackends" . }}
+{{- $storage := .Values.storage | default dict }}
+{{- $blob := $storage.backend | default "" }}
+{{- $s3 := contains ":s3" $blobs }}
+{{- $fs := contains ":fs" $blobs }}
+{{- $s3Ca := and $s3 (dig "s3" "caSecret" "name" "" $storage) }}
+{{- $sidebarRules := .Values.gateway.sidebar.orgRules }}
+spec:
+  {{- with .Values.gateway }}
+  {{- $_ := required "gateway.packs.org is required: the org pack every vessel pins" .packs.org }}
+  {{- if and $.Values.ingress.external.enabled (not $.Values.ingress.external.host) }}
+  {{- fail "ingress.external.host is required while ingress.external.enabled is on" }}
+  {{- end }}
+  {{- if not (or .publicURL $.Values.ingress.host) }}
+  {{- fail "set gateway.publicURL or ingress.host: the dashboard URL links and OAuth callbacks are built from" }}
+  {{- end }}
+  {{- if and .oidc.enabled (not (and .oidc.issuerURL .oidc.clientID)) }}
+  {{- fail "gateway.oidc.enabled needs gateway.oidc.issuerURL and gateway.oidc.clientID: without an issuer the gateway runs with no auth" }}
+  {{- end }}
+  {{- if and .localAuth.enabled .oidc.enabled }}
+  {{- fail "gateway.localAuth.enabled and gateway.oidc.enabled are mutually exclusive" }}
+  {{- end }}
+  {{- if and .localAuth.enabled (gt (int .replicas) 1) (not .localAuth.cookieSecretName) }}
+  {{- fail "gateway.localAuth.enabled with gateway.replicas > 1 needs gateway.localAuth.cookieSecretName: replicas must share OIDC_COOKIE_SECRET" }}
+  {{- end }}
+  {{- end }}
+  {{- if and .Values.ingress.enabled (not .Values.ingress.host) }}
+  {{- fail "ingress.host is required while ingress.enabled is on" }}
+  {{- end }}
+  {{- if and .Values.ingress.enabled (not (or .Values.gateway.oidc.enabled .Values.gateway.localAuth.enabled)) }}
+  {{- fail "ingress.enabled exposes the dashboard: enable gateway.oidc.enabled or gateway.localAuth.enabled" }}
+  {{- end }}
+  {{- if and .Values.ingress.enabled (include "poseidon.moduleOn" (dict "root" . "id" "write-runs")) (or (not .Values.sessions.namespace) (eq .Values.sessions.namespace (include "poseidon.namespace" .))) }}
+  {{- fail "sessions.namespace must be set to a namespace distinct from global.namespace while ingress.enabled and modules.write-runs.enabled are on: keep session and run pods out of the gateway's namespace" }}
+  {{- end }}
+  replicas: {{ .Values.gateway.replicas }}
+  {{- if $fs }}
+  # One pod at a time: a surged pod would share, or wait forever to attach, the fs volume.
+  strategy:
+    type: Recreate
+  {{- else }}
+  # Surge first so the old pod leaves only once the new one is Ready.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-gateway
+  template:
+    metadata:
+      {{- if $sidebarRules }}
+      annotations:
+        # The gateway reads the org's sidebar rules at boot, so a change rolls it.
+        checksum/sidebar-rules: {{ $sidebarRules | sha256sum }}
+      {{- end }}
+      labels:
+        app.kubernetes.io/name: poseidon-gateway
+        app.kubernetes.io/component: gateway
+        {{- with include "poseidon.podLabels" . }}{{ . | nindent 8 }}{{- end }}
+    spec:
+      serviceAccountName: poseidon-gateway
+      # Kubelet injects ~4 env vars per Service port in the namespace, and every
+      # retained vessel keeps a Service: at ~900 Services the environment passed
+      # the kernel's exec limit and the container died on
+      # "exec: argument list too long" before main. Nothing here reads them.
+      enableServiceLinks: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: poseidon-gateway
+      {{- include "poseidon.imagePullSecrets" . | nindent 6 }}
+      # preStop sleep (45s) + drain (30s in-process) + buffer. Kubelet
+      # SIGKILLs at this deadline if the drain hangs.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        # Secret volume files are owned by root inside the volume, so a 0400
+        # mount is unreadable to the non-root gateway. fsGroup is added to the
+        # container's supplementary groups and applied as the volume's group
+        # owner, so a 0400-declared file lands as 0440 root:65532 — readable
+        # whatever uid the image runs as, and still not world-readable. The
+        # value only has to be stable; 65532 is the distroless nonroot gid.
+        # Removing this silently un-provisions every run credential
+        # below, because runs.Registry cannot tell a read error from an absent
+        # file.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- $inits := list }}
+      {{- range $id, $m := include "poseidon.moduleViews" . | fromJson }}
+      {{- if dig "init" "command" nil $m }}
+      {{- $chartEnv := dict "at" "the chart" "env" (include "poseidon.logLevelEnv" $ | fromYamlArray) }}
+      {{- $env := include "poseidon.mergeEnv" (concat (list $chartEnv) $m.envParts.gateway $m.envParts.init) | fromJsonArray }}
+      {{- $envFrom := concat ($m.envFrom | default list) ($m.init.envFrom | default list) }}
+      {{- $resources := $m.init.resources | default (dict "requests" (dict "cpu" "50m" "memory" "64Mi") "limits" (dict "memory" "256Mi")) }}
+      {{- $inits = append $inits (dict "name" (printf "%s-init" $id) "useGatewayImage" true "command" $m.init.command "env" $env "envFrom" $envFrom "resources" $resources "fromModule" true) }}
+      {{- end }}
+      {{- end }}
+      {{- $initNames := list }}
+      {{- range concat $inits (.Values.gateway.extraInitContainers | default list) }}
+      {{- if has .name $initNames }}
+      {{- fail (printf "init container %s is rendered twice: modules.<id>.init already runs <id>-init, drop it from gateway.extraInitContainers" .name) }}
+      {{- end }}
+      {{- $initNames = append $initNames .name }}
+      {{- end }}
+      {{- with concat $inits (.Values.gateway.extraInitContainers | default list) }}
+      initContainers:
+        {{- range . }}
+        {{- $c := deepCopy . }}
+        {{- if (get $c "useGatewayImage") }}
+        {{- if not (get $c "image") }}
+        {{- $_ := set $c "image" (include "poseidon.image" (dict "Values" $.Values "Chart" $.Chart "key" "gateway")) }}
+        {{- end }}
+        {{- end }}
+        {{- $_ := unset $c "useGatewayImage" }}
+        {{- $fromModule := get $c "fromModule" }}
+        {{- $_ := unset $c "fromModule" }}
+        {{- $sc := deepCopy (default dict (get $c "securityContext")) }}
+        {{- $_ := set $sc "allowPrivilegeEscalation" false }}
+        {{- $_ := unset $sc "privileged" }}
+        {{- $caps := deepCopy (default dict (get $sc "capabilities")) }}
+        {{- $_ := set $caps "drop" (list "ALL") }}
+        {{- $_ := unset $caps "add" }}
+        {{- $_ := set $sc "capabilities" $caps }}
+        {{- $_ := set $c "securityContext" $sc }}
+        {{- /* A module's init was rendered once already, from its hooksTemplate or its values; only extraInitContainers are templates. */}}
+        {{- if $fromModule }}
+        - {{ toYaml $c | nindent 10 | trim }}
+        {{- else }}
+        - {{ tpl (toYaml $c) $ | nindent 10 | trim }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "poseidon.image" (dict "Values" .Values "Chart" .Chart "key" "gateway") | quote }}
+          lifecycle:
+            preStop:
+              # GCLB NEG removal takes up to ~45s; generic clusters drain quickly. Native sleep: distroless image.
+              sleep:
+                seconds: {{ ternary 45 5 (not (empty (include "poseidon.gkeIngress" .))) }}
+          ports:
+            - containerPort: {{ .Values.gateway.port }}
+              name: http
+              protocol: TCP
+            {{- if include "poseidon.authzWebhook" . }}
+            - containerPort: 9443
+              name: webhook
+              protocol: TCP
+            {{- end }}
+          env:
+            {{- include "poseidon.logLevelEnv" . | nindent 12 }}
+            {{- include "poseidon.otelEnv" (dict "root" . "key" "gateway") | nindent 12 }}
+            # Browser tracing for the embedded dashboard. The gateway does not
+            # export to this endpoint itself — it forwards it to the SPA, which
+            # posts spans from the user's browser. Rendered unconditionally,
+            # including empty, so the deployed value is visible in
+            # `kubectl describe`.
+            - name: POSEIDON_BROWSER_OTLP_ENDPOINT
+              value: {{ .Values.observability.otlp.browserEndpoint | quote }}
+            - name: PORT
+              value: {{ .Values.gateway.port | quote }}
+            - name: VESSEL_NAMESPACE
+              value: {{ include "poseidon.sessionsNamespace" . }}
+            {{- if .Values.sessions.namespace }}
+            - name: POSEIDON_GATEWAY_NAMESPACE
+              value: {{ include "poseidon.namespace" . | quote }}
+            {{- end }}
+            - name: VESSEL_IMAGE
+              value: {{ include "poseidon.vesselImage" . | quote }}
+            {{- include "poseidon.machineProfilesEnv" . | nindent 12 }}
+            {{- include "poseidon.platformEnv" . | nindent 12 }}
+            {{- if .Values.vessel.baseDomain }}
+            - name: SESSION_BASE_DOMAIN
+              value: {{ .Values.vessel.baseDomain | quote }}
+            {{- end }}
+            {{- if and .Values.vessel.baseDomain (eq (include "poseidon.sessionScheme" .) "http") }}
+            - name: SESSION_SCHEME
+              value: http
+            {{- end }}
+            {{- with include "poseidon.tcpHost" . }}
+            - name: SESSION_TCP_HOST
+              value: {{ . | quote }}
+            - name: SESSION_TCP_PORTS
+              value: {{ printf "%d-%d" (int $.Values.ingress.envoy.tcp.firstPort) (int (add $.Values.ingress.envoy.tcp.firstPort $.Values.ingress.envoy.tcp.ports -1)) | quote }}
+            {{- end }}
+            - name: POSEIDON_VESSEL_EXPOSED_PORTS
+              value: {{ .Values.vessel.exposedPorts | default list | toJson | quote }}
+            - name: GATEWAY_PUBLIC_URL
+              value: {{ .Values.gateway.publicURL | default (printf "https://%s" .Values.ingress.host) | quote }}
+            {{- $attachments := $storage.attachments | default dict }}
+            {{- if ($attachments.bucket | default ($storage.bucket | default "")) }}
+            {{- with $attachments.bucket }}
+            - name: POSEIDON_ATTACHMENTS_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if hasKey $attachments "prefix" }}
+            {{- if eq $attachments.prefix "" }}
+            - name: POSEIDON_ATTACHMENTS_PREFIX
+              value: "/"
+            {{- else if ne $attachments.prefix "attachments/" }}
+            - name: POSEIDON_ATTACHMENTS_PREFIX
+              value: {{ $attachments.prefix | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with $attachments.backend }}
+            {{- if ne . $blob }}
+            - name: POSEIDON_ATTACHMENTS_BACKEND
+              value: {{ . }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- with $blob }}
+            - name: POSEIDON_BLOB_BACKEND
+              value: {{ . }}
+            {{- end }}
+            {{- with $storage.bucket }}
+            - name: POSEIDON_BLOB_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $fs }}
+            - name: POSEIDON_BLOB_FS_ROOT
+              value: {{ dig "fs" "root" "/var/lib/poseidon/blobs" $storage | quote }}
+            {{- end }}
+            {{- if $s3 }}
+            {{- with $storage.s3 }}
+            {{- with .endpoint }}
+            - name: POSEIDON_S3_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .region }}
+            - name: POSEIDON_S3_REGION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .forcePathStyle }}
+            - name: POSEIDON_S3_FORCE_PATH_STYLE
+              value: "true"
+            {{- end }}
+            {{- with (dig "credentialsSecret" "name" "" .) }}
+            - name: POSEIDON_S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ dig "s3" "credentialsSecret" "accessKeyIDKey" "AWS_ACCESS_KEY_ID" $storage | quote }}
+            - name: POSEIDON_S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: {{ dig "s3" "credentialsSecret" "secretAccessKeyKey" "AWS_SECRET_ACCESS_KEY" $storage | quote }}
+            {{- end }}
+            {{- if (dig "caSecret" "name" "" .) }}
+            - name: POSEIDON_S3_CA_FILE
+              value: /etc/poseidon/s3-ca/ca.crt
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.gateway.sidebar.orgRules }}
+            - name: POSEIDON_SIDEBAR_ORG_RULES
+              value: /etc/poseidon/sidebar/org.rules
+            {{- end }}
+            - name: CREDENTIAL_SECRET
+              value: poseidon-credentials
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ ternary (.Values.postgresql.auth.existingSecret | default .Values.database.urlSecretName) .Values.database.urlSecretName .Values.postgresql.enabled | quote }}
+                  key: {{ .Values.database.urlSecretKey | quote }}
+            {{- $sslInternal := or .Values.vessel.sessionCertIssuer .Values.gateway.trustBundle.configMapName }}
+            {{- $sslOrg := and .Values.orgEnv.secretName .Values.orgEnv.caCertKeys }}
+            {{- if or $sslInternal $sslOrg }}
+            # Go adds these certs to its system roots: the session CA and the org's POSEIDON_CA_CERT_*.
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs{{ if $sslInternal }}:/etc/poseidon/internal-ca{{ end }}{{ if $sslOrg }}:/etc/poseidon/org-ca{{ end }}
+            {{- end }}
+            {{- with .Values.orgEnv.secretName }}
+            - name: POSEIDON_ORG_ENV_SECRET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.gateway.oidc.enabled }}
+            - name: OIDC_ISSUER_URL
+              value: {{ .Values.gateway.oidc.issuerURL | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.gateway.oidc.clientID | quote }}
+            - name: OIDC_REDIRECT_URL
+              value: {{ .Values.gateway.oidc.redirectURL | quote }}
+            {{- with .Values.gateway.oidc.postLogoutRedirectURL }}
+            - name: OIDC_POST_LOGOUT_REDIRECT_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.gateway.oidc.cookieSecretName }}
+            - name: OIDC_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.oidc.cookieSecretName }}
+                  key: OIDC_COOKIE_SECRET
+            {{- end }}
+            {{- with .Values.gateway.oidc.clientAuth }}
+            {{- if not (has . (list "none" "secret" "assertion")) }}
+            {{- fail (printf "gateway.oidc.clientAuth must be none, secret or assertion, got %q" .) }}
+            {{- end }}
+            - name: OIDC_CLIENT_AUTH
+              value: {{ . | quote }}
+            {{- if eq . "assertion" }}
+            - name: OIDC_CLIENT_ASSERTION_FILE
+              value: /var/run/secrets/oidc/client-assertion/token
+            {{- end }}
+            {{- end }}
+            {{- with .Values.gateway.oidc.clientSecretName }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: OIDC_CLIENT_SECRET
+            {{- end }}
+            {{- with .Values.gateway.oidc.scopes }}
+            - name: OIDC_SCOPES
+              value: {{ join " " . | quote }}
+            {{- end }}
+            - name: OIDC_USE_REFRESH_TOKEN
+              value: {{ .Values.gateway.oidc.useRefreshToken | quote }}
+            {{- if .Values.gateway.oidc.trustUnverifiedEmail }}
+            - name: OIDC_TRUST_UNVERIFIED_EMAIL
+              value: "true"
+            {{- end }}
+            {{- with .Values.gateway.oidc.groupsClaim }}
+            - name: POSEIDON_OIDC_GROUPS_CLAIM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.gateway.oidc.session }}
+            {{- range $env, $val := dict "OIDC_SESSION_COOKIE_NAME" .cookieName "OIDC_SESSION_COOKIE_SAMESITE" .cookieSameSite "OIDC_SESSION_MAX_LIFETIME" .maxLifetime "OIDC_SESSION_MAX_INACTIVE_LIFETIME" .maxInactiveLifetime "OIDC_SESSION_ROTATION_INTERVAL" .rotationInterval "OIDC_SESSION_REVALIDATE_INTERVAL" .revalidateInterval "OIDC_SESSION_REVALIDATE_GRACE" .revalidateGrace }}
+            {{- if $val }}
+            - name: {{ $env }}
+              value: {{ $val | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.gateway.localAuth.enabled }}
+            - name: POSEIDON_LOCAL_AUTH_ENABLED
+              value: "true"
+            {{- with .Values.gateway.localAuth.email }}
+            - name: POSEIDON_LOCAL_AUTH_EMAIL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.gateway.localAuth.name }}
+            - name: POSEIDON_LOCAL_AUTH_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.gateway.localAuth.passwordSecretName }}
+            - name: POSEIDON_LOCAL_AUTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.localAuth.passwordSecretName | quote }}
+                  key: {{ .Values.gateway.localAuth.passwordSecretKey | default "POSEIDON_LOCAL_AUTH_PASSWORD" | quote }}
+            {{- else if .Values.gateway.localAuth.password }}
+            - name: POSEIDON_LOCAL_AUTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: poseidon-local-auth-password
+                  key: {{ .Values.gateway.localAuth.passwordSecretKey | default "POSEIDON_LOCAL_AUTH_PASSWORD" | quote }}
+            {{- end }}
+            {{- with .Values.gateway.localAuth.cookieSecretName }}
+            - name: OIDC_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: OIDC_COOKIE_SECRET
+            {{- end }}
+            {{- end }}
+            {{- with .Values.vcs.gitAuthor.name }}
+            - name: POSEIDON_GIT_AUTHOR_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.vcs.gitAuthor.email }}
+            - name: POSEIDON_GIT_AUTHOR_EMAIL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- $sp := .Values.sharedPolicy | default dict }}
+            {{- $spOut := dict }}
+            {{- if kindIs "map" $sp.ceiling }}{{- $_ := set $spOut "ceiling" $sp.ceiling }}{{- end }}
+            {{- if kindIs "map" $sp.defaults }}{{- $_ := set $spOut "defaults" $sp.defaults }}{{- end }}
+            {{- if gt (len $spOut) 0 }}
+            - name: POSEIDON_SHARED_POLICY
+              value: {{ toJson $spOut | quote }}
+            {{- end }}
+            {{- if include "poseidon.authzWebhook" . }}
+            - name: POSEIDON_AUTHZ_WEBHOOK_CERT_DIR
+              value: /etc/poseidon/webhook
+            {{- end }}
+            {{- with (dig "restricted" dict (.Values.gateway.authz | default dict)) }}
+            - name: POSEIDON_AUTHZ_RESTRICTED
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with (dig "admins" list (.Values.gateway.authz | default dict)) }}
+            - name: POSEIDON_ADMINS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- $modulesOn := list }}
+            {{- /* Kubernetes resolves $(NAME) against earlier entries only, so what core renders comes before every other part. */}}
+            {{- $moduleEnv := list }}
+            {{- $laterEnv := list }}
+            {{- $moduleEnvFrom := list }}
+            {{- range $id, $module := include "poseidon.moduleViews" . | fromJson }}
+            {{- $modulesOn = append $modulesOn $id }}
+            {{- range $module.envParts.gateway }}
+            {{- if .core }}{{ $moduleEnv = append $moduleEnv . }}{{ else }}{{ $laterEnv = append $laterEnv . }}{{ end }}
+            {{- end }}
+            {{- $moduleEnvFrom = concat $moduleEnvFrom ($module.envFrom | default list) }}
+            {{- end }}
+            - name: POSEIDON_MODULES_ENABLED
+              value: {{ join "," $modulesOn | quote }}
+            {{- with .Values.gateway.defaultHarness | default (ternary "claude" "" (has "claude" $modulesOn)) }}
+            - name: POSEIDON_DEFAULT_HARNESS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: POSEIDON_PACKS_ORG
+              value: {{ .Values.gateway.packs.org | quote }}
+            - name: POSEIDON_PACKS_RESOLVE
+              value: "true"
+            - name: POSEIDON_PACKS_STORE
+              value: "true"
+            - name: POSEIDON_PACKS_APPROVAL_PATHS
+              value: {{ join "," .Values.gateway.packs.approvalPaths | quote }}
+            {{- $packsBucket := .Values.gateway.packs.bucket | default ($storage.bucket | default "") }}
+            {{- if $packsBucket }}
+            {{- with .Values.gateway.packs.bucket }}
+            - name: POSEIDON_PACKS_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if hasKey .Values.gateway.packs "prefix" }}
+            {{- if eq .Values.gateway.packs.prefix "" }}
+            - name: POSEIDON_PACKS_PREFIX
+              value: "/"
+            {{- else if ne .Values.gateway.packs.prefix "packs/" }}
+            - name: POSEIDON_PACKS_PREFIX
+              value: {{ .Values.gateway.packs.prefix | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.gateway.packs.backend }}
+            {{- if ne . $blob }}
+            - name: POSEIDON_PACKS_BACKEND
+              value: {{ . }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- with (include "poseidon.vcsEnv" .) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            - name: POSEIDON_RUNNER_MODE
+              value: {{ .Values.vessel.runner.mode | quote }}
+            {{- with $hooks.connectors }}
+            - name: POSEIDON_RUNNER_CONNECTORS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- if eq .Values.vessel.runner.mode "pod" }}
+            - name: POSEIDON_RUN_POD_CONFIG_VERSION
+              value: "2"
+            {{- $pod := .Values.vessel.runner.pod | default dict }}
+            {{- $pool := .Values.vessel }}
+            {{- $runtime := $pod.runtimeClassName }}
+            {{- if include "poseidon.dindGVisor" . }}
+            {{- $runtime = $pod.runtimeClassName | default "gvisor" }}
+            {{- end }}
+            {{- with $runtime }}
+            - name: POSEIDON_RUN_POD_RUNTIME_CLASS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- $sandboxClasses := list }}
+            {{- if kindIs "slice" $pod.sandboxRuntimeClasses }}
+              {{- range $pod.sandboxRuntimeClasses }}
+                {{- if not (kindIs "string" .) }}
+                  {{- fail "vessel.runner.pod.sandboxRuntimeClasses entries must be strings" }}
+                {{- end }}
+                {{- if . }}{{- $sandboxClasses = append $sandboxClasses . }}{{- end }}
+              {{- end }}
+            {{- else if kindIs "invalid" $pod.sandboxRuntimeClasses }}
+              {{- if eq $runtime "gvisor" }}
+                {{- $sandboxClasses = list "gvisor" }}
+              {{- end }}
+            {{- else }}
+              {{- fail "vessel.runner.pod.sandboxRuntimeClasses must be a list of strings" }}
+            {{- end }}
+            {{- with $sandboxClasses }}
+            - name: POSEIDON_RUN_POD_SANDBOX_RUNTIME_CLASSES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- $pullSecrets := list }}
+            {{- if kindIs "slice" $pod.imagePullSecrets }}
+              {{- range $pod.imagePullSecrets }}
+                {{- if not (kindIs "string" .) }}
+                  {{- fail "vessel.runner.pod.imagePullSecrets entries must be strings" }}
+                {{- end }}
+                {{- if . }}{{- $pullSecrets = append $pullSecrets . }}{{- end }}
+              {{- end }}
+            {{- else if kindIs "invalid" $pod.imagePullSecrets }}
+              {{- if .Values.imagePullSecret.enabled }}{{- $pullSecrets = list .Values.imagePullSecret.secretName }}{{- end }}
+            {{- else }}
+              {{- fail "vessel.runner.pod.imagePullSecrets must be a list of strings" }}
+            {{- end }}
+            {{- with $pullSecrets }}
+            - name: POSEIDON_RUN_POD_IMAGE_PULL_SECRETS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- $runLabels := dict }}
+            {{- if kindIs "map" $pod.labels }}
+              {{- range $k, $v := $pod.labels }}
+                {{- if not (kindIs "string" $v) }}
+                  {{- fail (printf "vessel.runner.pod.labels.%s must be a string" $k) }}
+                {{- end }}
+                {{- $_ := set $runLabels $k $v }}
+              {{- end }}
+            {{- else if kindIs "invalid" $pod.labels }}
+              {{- $chartPodLabels := fromYaml (include "poseidon.podLabels" .) | default dict }}
+              {{- range $k, $v := $chartPodLabels }}
+                {{- $_ := set $runLabels $k (toString $v) }}
+              {{- end }}
+            {{- else }}
+              {{- fail "vessel.runner.pod.labels must be a map of strings" }}
+            {{- end }}
+            {{- if $runLabels }}
+            - name: POSEIDON_RUN_POD_LABELS
+              value: {{ toJson $runLabels | quote }}
+            {{- end }}
+            {{- if not (kindIs "invalid" $pod.runLabelKey) }}
+              {{- if not (kindIs "string" $pod.runLabelKey) }}
+                {{- fail "vessel.runner.pod.runLabelKey must be a string" }}
+              {{- end }}
+              {{- with $pod.runLabelKey }}
+            - name: POSEIDON_RUN_POD_RUN_LABEL
+              value: {{ . | quote }}
+              {{- end }}
+            {{- end }}
+            {{- with $pod.nodeSelector | default $pool.nodeSelector }}
+            - name: POSEIDON_RUN_POD_NODE_SELECTOR
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with concat ($pool.tolerations | default list) ($pod.tolerations | default list) }}
+            - name: POSEIDON_RUN_POD_TOLERATIONS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with .Values.vessel.storage.storageClass }}
+            - name: POSEIDON_SESSION_STORAGE_CLASS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: POSEIDON_RUN_GATEWAY_URL
+              value: "http://poseidon-gateway.{{ include "poseidon.namespace" . }}.svc.{{ .Values.global.clusterDomain | default "cluster.local" }}:{{ .Values.gateway.port }}"
+            {{- with .Values.orgEnv.caCertKeys }}
+            - name: POSEIDON_ORG_CA_CERT_KEYS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $runCreds := include "poseidon.runCredentials" . | fromJson }}
+            {{- with $runCreds }}
+            {{- if .capabilities }}
+            # Write-run credentials (docs/design/write-access.md). The gateway is
+            # the ONLY place these are mounted: it selects the keys a grant names
+            # and passes them to the runner in the claim response, so no vessel
+            # pod ever holds a write credential at rest.
+            - name: POSEIDON_RUN_CREDENTIALS_DIR
+              value: {{ .mountPath | default "/etc/poseidon/run-credentials" | quote }}
+            {{- range .capabilities }}
+            {{- with .scopes }}
+            # Scope allowlist: which databases/schemas this capability may name.
+            # Checked at propose AND approve time, so an out-of-scope ask fails
+            # loudly instead of surfacing in a diff a tired human is scanning.
+            - name: {{ .env }}
+              value: {{ join "," .values | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- with include "poseidon.mergeEnv" (append (concat $moduleEnv $laterEnv) (dict "at" "gateway.extraEnv" "env" (.Values.gateway.extraEnv | default list))) | fromJsonArray }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $moduleEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $runCaps := $runCreds.capabilities | default list }}
+          {{- $trustBundle := .Values.gateway.trustBundle.configMapName }}
+          {{- $dbCa := or .Values.database.caSecretName $trustBundle }}
+          {{- $internalCa := or .Values.vessel.sessionCertIssuer $trustBundle }}
+          {{- $orgCa := and .Values.orgEnv.secretName .Values.orgEnv.caCertKeys }}
+          {{- $oidcAssertion := and .Values.gateway.oidc.enabled (eq .Values.gateway.oidc.clientAuth "assertion") }}
+          {{- $authzWebhook := include "poseidon.authzWebhook" . }}
+          {{- if or $runCaps $dbCa $internalCa $orgCa $oidcAssertion $s3Ca $fs $sidebarRules $authzWebhook $hooks.volumeMounts }}
+          volumeMounts:
+            {{- if $authzWebhook }}
+            - name: authz-webhook-tls
+              mountPath: /etc/poseidon/webhook
+              readOnly: true
+            {{- end }}
+            {{- if $sidebarRules }}
+            - name: sidebar-rules
+              mountPath: /etc/poseidon/sidebar
+              readOnly: true
+            {{- end }}
+            {{- if $dbCa }}
+            # Postgres server CA, so DATABASE_URL can use sslmode=verify-full.
+            - name: gateway-db-ca
+              mountPath: {{ .Values.database.caMountPath | default "/etc/poseidon/pg-ca" }}
+              readOnly: true
+            {{- end }}
+            {{- if $internalCa }}
+            - name: internal-ca
+              mountPath: /etc/poseidon/internal-ca
+              readOnly: true
+            {{- end }}
+            {{- if $orgCa }}
+            - name: org-ca
+              mountPath: /etc/poseidon/org-ca
+              readOnly: true
+            {{- end }}
+            {{- if $oidcAssertion }}
+            - name: oidc-client-assertion
+              mountPath: /var/run/secrets/oidc/client-assertion
+              readOnly: true
+            {{- end }}
+            {{- if $s3Ca }}
+            - name: s3-ca
+              mountPath: /etc/poseidon/s3-ca
+              readOnly: true
+            {{- end }}
+            {{- if $fs }}
+            - name: blob-fs
+              mountPath: {{ dig "fs" "root" "/var/lib/poseidon/blobs" $storage | quote }}
+            {{- end }}
+            {{- $root := . }}
+            {{- range $runCaps }}
+            # One directory per capability, named by its slug, holding one file
+            # per credential key. A capability whose directory is absent is
+            # UNAVAILABLE — proposing it fails with a message naming what is
+            # missing, rather than failing at claim time after a human approved.
+            - name: run-cred-{{ .slug }}
+              mountPath: {{ printf "%s/%s" ($runCreds.mountPath | default "/etc/poseidon/run-credentials") .slug }}
+              readOnly: true
+            {{- end }}
+            {{- with $hooks.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          # The gateway runs its Postgres migrations at boot (db.Open) and only
+          # then starts serving, so /health stays unreachable for the whole
+          # migration. Without a startupProbe the liveness probe below owns that
+          # window and kills the pod ~25s in (5s + 3 x 10s) — long enough for a
+          # heavy migration, or one waiting on a lock held by the outgoing
+          # replica, to be SIGKILLed mid-transaction. Postgres rolls the DDL back
+          # but golang-migrate's dirty flag survives, and every later boot then
+          # fails with "Dirty database version N. Fix and force version."
+          # A startupProbe disables liveness/readiness until it first succeeds,
+          # giving migrations 5 minutes; steady-state liveness is unchanged.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+          # /health always answers 200 (a degraded database shows only in its body), so a failure
+          # here means the process got no CPU in time, not "the gateway is broken". The
+          # kubelet's 1s default turned any scheduling hiccup into a restart of
+          # the only replica, so both probes get a wider timeout and liveness a
+          # longer streak: a truly wedged process still fails 5 in a row.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 5
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.gateway.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      {{- $authzWebhook := include "poseidon.authzWebhook" . }}
+      {{- if or $runCaps $dbCa $internalCa $orgCa $oidcAssertion $s3Ca $fs $sidebarRules $authzWebhook $hooks.volumes }}
+      volumes:
+        {{- if $authzWebhook }}
+        - name: authz-webhook-tls
+          secret:
+            secretName: {{ .Values.gateway.authz.webhook.secretName | quote }}
+        {{- end }}
+        {{- if $sidebarRules }}
+        - name: sidebar-rules
+          configMap:
+            name: poseidon-sidebar-rules
+        {{- end }}
+        {{- if $dbCa }}
+        - name: gateway-db-ca
+          {{- if $trustBundle }}
+          configMap:
+            name: {{ $trustBundle | quote }}
+            items:
+              - key: {{ .Values.gateway.trustBundle.key | quote }}
+                path: ca.crt
+          {{- else }}
+          secret:
+            secretName: {{ .Values.database.caSecretName | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+          {{- end }}
+        {{- end }}
+        {{- if $internalCa }}
+        - name: internal-ca
+          {{- if $trustBundle }}
+          configMap:
+            name: {{ $trustBundle | quote }}
+            items:
+              - key: {{ .Values.gateway.trustBundle.key | quote }}
+                path: ca.crt
+          {{- else }}
+          secret:
+            secretName: poseidon-gateway-internal-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+          {{- end }}
+        {{- end }}
+        {{- if $orgCa }}
+        # The vessels' CA bundle keys only, never the rest of the org env; a missing key is skipped.
+        - name: org-ca
+          secret:
+            secretName: {{ .Values.orgEnv.secretName | quote }}
+            optional: true
+            items:
+              {{- range .Values.orgEnv.caCertKeys }}
+              - key: {{ . | quote }}
+                path: {{ printf "%s.crt" . | quote }}
+              {{- end }}
+        {{- end }}
+        {{- if $oidcAssertion }}
+        # The IdP must trust this service account's token for the login client as a federated credential.
+        - name: oidc-client-assertion
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.gateway.oidc.clientAssertion.audience | default (trimSuffix "/" .Values.gateway.oidc.issuerURL) | quote }}
+                  expirationSeconds: {{ .Values.gateway.oidc.clientAssertion.expirationSeconds | default 600 }}
+                  path: token
+        {{- end }}
+        {{- if $s3Ca }}
+        - name: s3-ca
+          secret:
+            secretName: {{ dig "s3" "caSecret" "name" "" $storage | quote }}
+            items:
+              - key: {{ dig "s3" "caSecret" "key" "ca.crt" $storage | quote }}
+                path: ca.crt
+        {{- end }}
+        {{- if $fs }}
+        - name: blob-fs
+          persistentVolumeClaim:
+            claimName: {{ dig "fs" "existingClaim" "" $storage | quote }}
+        {{- end }}
+        {{- range $runCaps }}
+        - name: run-cred-{{ .slug }}
+          secret:
+            secretName: {{ .secretName }}
+            # Owner-read only; the pod's fsGroup is what makes it readable
+            # (see the securityContext above). Do not raise this to 0444 —
+            # these are the deployment's write credentials.
+            defaultMode: 0400
+            # optional, so a capability listed here before its Secret exists
+            # degrades to "not provisioned" instead of wedging the gateway.
+            # kubelet treats a missing non-optional Secret as an unmountable
+            # volume and the pod never starts — which turns an ops sequencing gap
+            # into a blocked rollout of the whole gateway. The code already has
+            # the right behaviour for an absent credential: the directory is
+            # missing, runs.Registry reports the capability unavailable, and
+            # /agent/run/propose refuses it while naming what to provision. This
+            # keeps the chart's failure mode matched to the code's.
+            optional: true
+        {{- end }}
+        {{- with $hooks.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+{{- end -}}
+{{- include "poseidon.checkChartTag" . }}
+{{- include "poseidon.checkedDeployment" (include "poseidon.gatewayDeployment" .) }}

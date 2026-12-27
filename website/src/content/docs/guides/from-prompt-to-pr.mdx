@@ -1,0 +1,104 @@
+---
+title: From Prompt to Merged PR
+description: A day-to-day walkthrough for engineers using Poseidon—from first-time setup and writing a prompt to inspecting the terminal, sharing chats, opening a draft PR, and recovering sleeping vessels.
+sources:
+  - README.md
+  - GLOSSARY.md
+  - docs/design/chat.md
+  - docs/design/vessel-runtime.md
+  - docs/design/identity.md
+  - vessel/entrypoint.sh
+  - vessel/poseidon-ttyd-attach.sh
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+Once your team has deployed Poseidon, you work entirely through the web dashboard—no local CLI, VPN tunnel, or repository clone on your laptop is required.
+
+## A day with Poseidon
+
+What it looks like once it's set up, with four tasks running at once:
+
+| When | You | Poseidon |
+| --- | --- | --- |
+| 09:00 | Start four chats: a bug in `payments-api`, a dependency bump in `web`, a flaky test, a small refactor. | Each chat gets its own vessel: its own pod, disk, clone and Docker. Nothing shares a working tree, so there are no worktrees to juggle. |
+| 09:05 | Dock two of them side by side and go to a meeting. | The agents build and test. Nothing runs on your laptop, so closing the lid doesn't stop them. |
+| 10:30 | Answer the one chat that sits in **Needs you**. You can do it from your phone. | Asking a question ends the agent's turn, so that vessel can sleep while it waits for you. |
+| 11:00 | Review two draft PRs on GitHub. They are opened under your name. | Vessels that finish go to sleep at 0 CPU. Their disks stay. |
+| 14:00 | A reviewer comments on one PR. | With the GitHub module, the comment wakes that vessel on the same disk. It pushes a fix to the same branch. |
+
+## If you live in the terminal
+
+You don't give up your terminal workflow. You move it into a pod.
+
+- **It's the same CLI.** The **Terminal** tab is the vessel's tmux session, the one the harness runs in (a Claude Code TUI, for example). You can type into it, interrupt it and scroll back, just as you would locally.
+- **Your context comes with you.** A repository's `CLAUDE.md` / `AGENTS.md` is in the clone. Your personal rules and skills live in your own pack under **Settings › What sessions get › You**, and every new session loads them.
+- **Getting the work onto your laptop is plain git.** The agent pushes a branch, so run `git fetch origin <branch>` and check it out.
+- **Operators can attach directly.** If you have cluster access, `kubectl exec -it -n <sessions namespace> <vessel> -c agent -- tmux attach -t agent` puts you in the same session.
+
+Local tools are still the better fit for one quick task on your own machine. Poseidon is for work that should keep going when you walk away, run several at a time, or be shared with a teammate.
+
+## 1. First-time setup (2 minutes)
+
+Before starting your first vessel:
+
+<Steps>
+1. **Sign in** to your deployment's dashboard URL via your organization's single sign-on (OIDC).
+2. **Add your Claude credential** in **Settings › API keys**. Without a credential configured, starting a Claude session prompts you to add one. Paste an Anthropic API key (from your Anthropic Console) or a Claude OAuth token. You can register several, star the default new sessions use, and switch one session to another from its **Logins** in the chat details (see [Identity, Credentials & Pull Requests](../../concepts/identity-and-access/)).
+3. **Connect your version-control account** under **Settings** if your deployment runs a VCS provider module (for example a GitHub or GitLab module); the card and its button come from that module. Sessions start without it, but opening a draft pull request in your name requires it.
+4. *(Optional)* Connect any OAuth MCP servers your org configured under **Settings › MCP servers**, or add personal secrets under **Settings › What sessions get › You**.
+</Steps>
+
+## 2. Start a task
+
+Click **New chat**, pick your model and reasoning effort from the composer picker (star favorite configurations for one-tap reuse), and write a concrete opening prompt:
+
+- **Name the repository** and branch/area if it isn't obvious.
+- **State the goal and acceptance criteria** (tests to pass, edge cases to handle, behavior to verify).
+- **Attach screenshots or files** directly in the composer—images are delivered to the agent as readable file paths inside its workspace.
+
+```text
+In acme/payments-api, fix the idempotency key lookup in CheckoutService so
+retries with the same key return the original response instead of 409.
+Add a table-test row covering concurrent retries, run `go test ./...`, and
+open a draft PR.
+```
+
+Dashboard chats launch ready to edit and test; you can switch the model or reasoning effort mid-conversation from the composer control bar whenever a task gets easier or harder.
+
+## 3. Monitor, steer, and collaborate live
+
+While the vessel works:
+
+- **Watch replies stream live:** The chat streams responses and includes a **"What I did"** drawer summarizing every tool call the agent ran.
+- **Dock up to four chats side by side** on desktop (`≥ 1024px`) by dragging a sidebar chat onto a pane's right half, choosing **Open to the side**, or clicking **Pin-to-view** in the chat header.
+- **Drop into the Terminal tab** at any time to watch the live session, interrupt a stuck command, inspect files, or copy output (copies reach your laptop clipboard automatically; pasting an image uploads it into the workspace as a file path).
+- **Open preview URLs:** Open the chat's context drawer and click any preview link the agent exposes for a running dev server.
+- **Share a chat with teammates:** Right-click the chat in the sidebar and choose **Share…**, or click **Manage** under **Access** in the context drawer, to grant **Editor** access (teammate can collaborate and open the terminal), **Viewer** access (read-only + fork into their own session), or **Organization** visibility. Teammates without access can click **Request access**, which appears in your **Inbox**.
+- **Answer questions & approvals:** When an agent asks a structured question, its turn ends and the chat moves to **Needs you** (so the workspace can safely sleep while you think). Pending questions, access requests, pack proposals, write runs, and MCP change sets all surface in your **Inbox**.
+
+## 4. Review and merge the pull request
+
+When the agent finishes building and testing:
+
+1. It pushes its branch with a short-lived, host-scoped token that your deployment's VCS provider module mints for the vessel (commits go out as the deployment's bot, `vcs.gitAuthor`, with you as `Co-Authored-By`).
+2. It asks the gateway to open a **draft PR under your own account** on that host.
+3. Review the diff on your code host. If you want changes, send a follow-up message in the Poseidon chat—the vessel wakes automatically if it was sleeping, pushes updates to the same branch, and tells you when checks pass.
+4. Mark the draft ready for review and merge once approved and green.
+
+<Aside type="note">
+  Core opens PRs only through a VCS provider module; with none enabled, the agent pushes its branch and you open the PR yourself. Automatic wake-ups on review comments or failing CI also come from the provider module (for GitHub, its webhook; see [Connect GitHub](../../self-host/github/#without-a-webhook)).
+</Aside>
+
+## 5. Handling vessel states in practice
+
+For the full lifecycle model, see [Vessels, Chats & Lifecycle](../../concepts/vessels-and-chats/) and the [Glossary](../../reference/glossary/) for the dashboard's labels.
+
+| What you see in the dashboard | What happened | What to do |
+| --- | --- | --- |
+| **Sleeping** | The compute pod stopped after its idle timeout; your workspace disk and git clones are still intact. | Just send your next message or open the Terminal tab—Poseidon wakes the workspace on the same disk automatically. |
+| **Keep warm / Keep disk** | You want a session to stay awake for a demo or hold its disk past the default retention window. | Toggle **Keep warm** or extend **Keep disk** in the chat's context drawer. Vessels with an open PR automatically retain their disk for at least 14 days. |
+| **Out of memory** (`Failed`) | The agent exceeded its container memory limit. | Switch to a larger compatible machine profile in the session controls and restart. |
+| **Failed** | The pod exited unexpectedly. | Check the chat transcript and restart; your conversation history survives even if the container died. |
+| **Expired** (disk deleted) | The retention window elapsed and the workspace disk was deleted. | Click **Restore chat** (requires the `transcripts` module + blob storage). On your own vessel, it restores the chat under its original name; uncommitted repository files from the deleted disk are not archived. |
+| **Fork / Retry** (Claude Code only) | You want to explore an alternative approach or rewind a conversation turn. | **Fork** creates a sibling chat sharing the **same workspace disk**; **Retry** rewinds the conversation (remember: files on disk are not rolled back automatically). |

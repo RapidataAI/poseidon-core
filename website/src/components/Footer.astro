@@ -1,0 +1,75 @@
+---
+import Trident from './Trident.astro';
+import Default from '@astrojs/starlight/components/Footer.astro';
+
+const base = import.meta.env.BASE_URL.endsWith('/')
+  ? import.meta.env.BASE_URL
+  : `${import.meta.env.BASE_URL}/`;
+---
+
+<Default><slot /></Default>
+<div class="ps-doc-credit">
+  <div class="ps-doc-credit-brand">
+    <Trident/>
+    <span>Poseidon</span>
+  </div>
+  <nav class="ps-doc-credit-links" aria-label="Footer links">
+    <a href="https://github.com/RapidataAI/poseidon-core/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+    <span aria-hidden="true">·</span>
+    <a href="https://github.com/RapidataAI/poseidon-core" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <span aria-hidden="true">·</span>
+    <a href={`${base}start/why-poseidon/`}>Docs</a>
+    <span aria-hidden="true">·</span>
+    <a href="https://github.com/RapidataAI/poseidon-core/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+    <span aria-hidden="true">·</span>
+    <a href="https://www.rapidata.ai" target="_blank" rel="noopener noreferrer">Maintained by Rapidata</a>
+  </nav>
+</div>
+
+<style>
+  .ps-doc-credit {
+    margin-top: 2.5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--ps-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+    font-size: 0.875rem;
+    color: var(--ps-text-subtle);
+  }
+
+  .ps-doc-credit-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font: bold 22px Georgia, serif;
+    color: var(--ps-text-muted);
+  }
+
+  .ps-doc-credit-brand :global(svg) {
+    width: 16px;
+    height: 16px;
+    color: var(--ps-accent);
+  }
+
+  .ps-doc-credit-links {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    font-family: var(--sl-font-mono);
+    font-size: 0.75rem;
+  }
+
+  .ps-doc-credit-links a {
+    color: var(--ps-text-muted);
+    text-decoration: none;
+    transition: color 0.15s ease;
+  }
+
+  .ps-doc-credit-links a:hover {
+    color: var(--ps-accent);
+  }
+</style>

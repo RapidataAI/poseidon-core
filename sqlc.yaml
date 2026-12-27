@@ -1,0 +1,134 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    # sqlc reads the up-migrations golang-migrate runs, so the models never drift from the DDL.
+    schema:
+      - "gateway/internal/db/migrations"
+    queries: "gateway/internal/db/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/internal/db/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        overrides:
+          # The search index is written by a generated column and read only through @@,
+          # never scanned into Go.
+          - db_type: "tsvector"
+            go_type: "string"
+            nullable: true
+
+  # Feature modules (docs/design/modules.md): one block each. The schema is only the
+  # module's own migrations, so a query joining another schema fails to generate. The
+  # host creates the schema itself; sqlc_schema.sql declares it to sqlc alone.
+  - engine: "postgresql"
+    schema:
+      - "gateway/modules/threads/sqlc_schema.sql"
+      - "gateway/modules/threads/migrations"
+    queries: "gateway/modules/threads/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/modules/threads/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        rename:
+          threads_thread: Thread
+          threads_reply: Reply
+
+  - engine: "postgresql"
+    schema:
+      - "gateway/modules/splits/sqlc_schema.sql"
+      - "gateway/modules/splits/migrations"
+    queries: "gateway/modules/splits/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/modules/splits/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        rename:
+          splits_decomposition: Decomposition
+          splits_proposed_subtask: ProposedSubtask
+
+  - engine: "postgresql"
+    schema:
+      - "gateway/modules/claude/sqlc_schema.sql"
+      - "gateway/modules/claude/migrations"
+    queries: "gateway/modules/claude/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/modules/claude/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        rename:
+          claude_claude_token_usage: TokenUsage
+
+  - engine: "postgresql"
+    schema:
+      - "gateway/modules/memory/sqlc_schema.sql"
+      - "gateway/modules/memory/migrations"
+    queries: "gateway/modules/memory/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/modules/memory/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        rename:
+          memory_dream: Dream
+
+  - engine: "postgresql"
+    schema:
+      - "gateway/modules/mcp/sqlc_schema.sql"
+      - "gateway/modules/mcp/migrations"
+    queries: "gateway/modules/mcp/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/modules/mcp/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        rename:
+          mcp_mcp_change_call: McpChangeCall
+          mcp_mcp_change_set: McpChangeSet
+          mcp_mcp_delegation: McpDelegation
+          mcp_oauth_client: OauthClient
+
+  - engine: "postgresql"
+    schema:
+      - "gateway/modules/write-runs/sqlc_schema.sql"
+      - "gateway/modules/write-runs/migrations"
+    queries: "gateway/modules/write-runs/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/modules/write-runs/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        rename:
+          write_runs_agent_run: AgentRun
+          write_runs_agent_run_event: AgentRunEvent
+
+  - engine: "postgresql"
+    schema:
+      - "gateway/modules/github/sqlc_schema.sql"
+      - "gateway/modules/github/migrations"
+    queries: "gateway/modules/github/queries"
+    gen:
+      go:
+        package: "sqlc"
+        out: "gateway/modules/github/sqlc"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_pointers_for_null_types: true
+        rename:
+          github_renovate_triage: RenovateTriage

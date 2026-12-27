@@ -1,0 +1,98 @@
+---
+title: Developing Poseidon Locally
+description: Run the Poseidon dashboard, Go gateway, operator, and vessel sandbox on your workstation when developing custom modules or contributing to poseidon-core.
+sources:
+  - README.md
+  - CONTRIBUTING.md
+  - docker-compose.yml
+  - docker-bake.hcl
+  - .env.example
+  - pkg/moduleapi/moduletest/moduletest.go
+  - pkg/moduletree/moduletree.go
+  - gateway/server/server.go
+  - .github/workflows/release.yml
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+This guide is for **contributors and module authors** hacking on `poseidon-core` or custom Go/React modules locally.
+
+<Aside type="tip" title="Just want to evaluate Poseidon?">
+  Use the [local quickstart](../../start/quickstart/) on `kind`, `minikube`, or Docker Desktop instead—it runs the real control plane, bundled Postgres, and local admin login without a Go/Node toolchain.
+</Aside>
+
+## Prerequisites
+
+- **Go** (version pinned in `go.mod`) and **Node.js 24** (`npm`)
+- **Docker with Buildx** (for local Postgres and composite vessel image builds)
+- **`kubectl`** configured against a local or dev cluster when running the operator or the gateway locally (both load your kubeconfig)
+
+## Running components locally
+
+<Tabs>
+  <TabItem label="Dashboard UI (mocked)">
+    Iterate on React views, themes, or `@poseidon/dashboard` module UI with hot reload and simulated data—no Postgres or Kubernetes required:
+
+    ```bash
+    cd frontend
+    npm install
+    npm run dev:mock
+    ```
+
+    Opens Vite on `http://localhost:5173`.
+  </TabItem>
+  <TabItem label="Gateway + Postgres">
+    Run the Go gateway against a local PostgreSQL instance and your current kubeconfig:
+
+    ```bash
+    # 1. Start PostgreSQL
+    docker compose up -d gateway-db
+
+    # 2. Build the embedded dashboard once
+    cd frontend && npm install && npm run build && cd ..
+
+    # 3. Start the gateway with core modules enabled and no auth (local dev only — never expose it)
+    DATABASE_URL=postgres://poseidon:poseidon@localhost:5432/poseidon?sslmode=disable POSEIDON_AUTH_DISABLED=true \
+      POSEIDON_MODULES_ENABLED=claude,dump,mcp,memory,splits,threads,transcripts,write-runs \
+      go run ./gateway/cmd
+    ```
+
+    For hot-reloading frontend work against the local gateway on `:8080`, run `cd frontend && npm run dev` in a second terminal. All gateway environment variables are documented in `.env.example`.
+  </TabItem>
+  <TabItem label="Operator">
+    Run the Kubernetes `Vessel` reconciler from your host against your current kubeconfig:
+
+    ```bash
+    make run
+    ```
+  </TabItem>
+  <TabItem label="Vessel Sandbox">
+    Build and boot a local composite vessel container (`poseidon-os` + `poseidon-platform` + example org image with Claude Code) via Docker Compose:
+
+    ```bash
+    cp vessel/.env.example vessel/.env   # optional overrides
+    docker buildx bake core-composite --load
+    docker tag poseidon-core-composite:ci poseidon-vessel-composite:ci
+    docker compose up vessel
+    ```
+
+    Local compose boots without gateway snapshot wiring, reading platform packs directly from disk.
+  </TabItem>
+</Tabs>
+
+## Tests, linters & codegen
+
+- **Go unit tests & lint:** `make test`, `make lint`, `make lint-shell`
+- **DB-backed integration tests:** run against `docker compose up -d gateway-db` (see [CONTRIBUTING.md](https://github.com/RapidataAI/poseidon-core/blob/main/CONTRIBUTING.md))
+- **Frontend tests & typecheck:** `cd frontend && npm test && npx tsc -b && npm run lint`
+- **SQL & CRD generation:** `make sqlc-diff` and `make manifests` after schema or `api/v1alpha1` edits
+
+## Developing an out-of-tree module
+
+A module in your deployment repo builds against a `poseidon-core` release, not a checkout:
+
+- **Pin the release.** `go get github.com/RapidataAI/poseidon-core@vX.Y.Z`, the same tag as the images you deploy. Bump it in the same pull request as `global.imageTag` ([Compatibility and versioning](../extending-poseidon/#compatibility-and-versioning)).
+- **Test against a fake host.** `moduletest.New(t, yourModule)` provisions the module on a fake host. DB-backed tests read `POSEIDON_TEST_DATABASE_URL`, which names any Postgres (for example `docker run -d -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:17`).
+- **Check the tree.** `moduletree.Check(t, tree)` fails on a module that breaks the boundary, schema or migration rules core holds its own modules to.
+- **Run it.** Your `cmd/gateway` (`server.Main` with `all.Core()` plus your modules) runs like core's gateway above: `DATABASE_URL=… POSEIDON_AUTH_DISABLED=true POSEIDON_MODULES_ENABLED=claude,dump,<your-id> go run ./cmd/gateway`.
+- **Dashboard half.** Install `@poseidon/dashboard` at the same version (`"@poseidon/dashboard": "npm:<package>@<version>"`, package name in each release's notes) and pass your module directories to `poseidonModules` from `@poseidon/dashboard/vite`.

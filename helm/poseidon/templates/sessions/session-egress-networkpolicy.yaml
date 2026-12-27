@@ -1,0 +1,99 @@
+{{- /*
+Every session pod poseidon-profile-egress leaves out reaches the internet, the kube API and other namespaces (and the
+metadata server unless blockMetadataServer), but in the release and session namespaces only the gateway and the trace collector.
+Policies add up, so neither selector may match a pod poseidon-profile-egress selects.
+*/}}
+{{- $np := .Values.sessions.networkPolicy }}
+{{- $hooks := include "poseidon.moduleHooks" . | fromJson }}
+{{- $closed := uniq (prepend (include "poseidon.sessionNamespaces" . | fromJsonArray) (include "poseidon.namespace" .)) }}
+{{- $except := $np.egressExceptCIDRs | default list }}
+{{- if $np.blockMetadataServer }}
+{{- $except = concat $except (list "169.254.169.254/32" "169.254.169.252/32" "fd00:ec2::254/128" "fd20:ce::254/128") }}
+{{- end }}
+{{- $exceptV4 := list }}
+{{- $exceptV6 := list }}
+{{- range $except }}
+{{- if contains ":" . }}{{ $exceptV6 = append $exceptV6 . }}{{ else }}{{ $exceptV4 = append $exceptV4 . }}{{ end }}
+{{- end }}
+{{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
+{{- $ns := . }}
+{{- range $name, $selector := dict
+  "poseidon-session-egress" (list (dict "key" "poseidon.codes/profile" "operator" "DoesNotExist"))
+  "poseidon-session-egress-web" (list (dict "key" "poseidon.codes/profile" "operator" "Exists") (dict "key" "poseidon.codes/web" "operator" "In" "values" (list "true"))) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-session
+    matchExpressions:
+      {{- toYaml $selector | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with $exceptV4 }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        - ipBlock:
+            cidr: "::/0"
+            {{- with $exceptV6 }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        - namespaceSelector:
+            matchExpressions:
+              - {key: kubernetes.io/metadata.name, operator: NotIn, values: {{ toJson $closed }}}
+    {{- if $np.blockMetadataServer }}
+    # GKE Cloud DNS resolves on the metadata address.
+    - to:
+        - ipBlock: {cidr: 169.254.169.254/32}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "poseidon.namespace" $ }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: poseidon-gateway
+      ports:
+        - {protocol: TCP, port: {{ $.Values.gateway.port }}}
+    {{- with $.Values.sessions.profileEgress.dnsCIDRs }}
+    - to:
+        {{- range . }}
+        - ipBlock: {cidr: {{ . }}}
+        {{- end }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- end }}
+    {{- with $.Values.sessions.profileEgress.otlpCollector }}
+    {{- if and $.Values.observability.otlp.endpoint .podLabels }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .port }}}
+    {{- end }}
+    {{- end }}
+    {{- with concat ($np.extraEgress | default list) ($hooks.sessionExtraEgress | default list) }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

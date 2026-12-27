@@ -1,0 +1,89 @@
+---
+title: Vessels, Chats & Lifecycle
+description: How Vessels run, sleep, wake, archive transcripts, and host chats, forks, and browser terminals.
+sources:
+  - GLOSSARY.md
+  - api/v1alpha1/vessel_types.go
+  - docs/design/vessel-runtime.md
+  - docs/design/chat.md
+---
+
+import FlowPlate from '../../../components/FlowPlate.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+A **vessel** (backed by a `Vessel` Kubernetes resource) is one isolated agent workspace: a pod, a persistent volume (PVC), a Service, and an authenticated session Ingress.
+
+Poseidon runs a single Vessel mode: **`cli`**. Every vessel launches the agent inside `tmux`, serves that live session over the browser terminal (`ttyd` behind an authenticating proxy), mounts your org image beside the read-only `poseidon-platform` tree at `/opt/poseidon`, attaches a Docker-in-Docker sidecar on every non-profiled vessel, and fronts a browser-based VS Code editor (`code-server` on port 8931) when your org image runs one; core does not ship it or link to it.
+
+## Three orthogonal state axes
+
+A vessel's state is never collapsed into one status enum. Three independent axes answer three different questions:
+
+| Axis | Values | Owner | What it answers |
+| --- | --- | --- | --- |
+| **Infra phase** | `Running` · `Sleeping` · `Failed` | Kubernetes operator | Is a pod currently running? |
+| **WorkState** | `building` · `review` · `done` · `cancelled` (unset for plain chats) | Gateway | Where is tracked engineering work? |
+| **Activity** | `busy` · `idle` · `waiting` | Harness hooks + gateway sweep | Is the agent mid-turn, waiting on a human, or idle? |
+
+<FlowPlate
+  title="The life of a vessel"
+  steps={[
+    ['ship', 'Running', 'A new vessel starts. Its pod and disk are active.'],
+    ['gate', 'Sleeping', 'After the idle timeout the vessel sleeps. The pod is deleted and the PVC stays.'],
+    ['books', 'Expired', 'At retention expiry the PVC and Vessel CR are deleted. The transcript survives.'],
+  ]}
+  paths={[
+    ['Sleeping', 'Running', 'A message or terminal session recreates the pod on the same PVC.'],
+    ['Running', 'Failed', 'The pod crashes or runs out of memory.'],
+    ['Failed', 'Running', 'Restart the vessel or switch its machine profile.'],
+  ]}
+/>
+
+The dashboard names infra states as the API, CRD and `kubectl` do (**Running**, **Sleeping**, **Failed**), plus two of its own:
+- **Out of memory** = `Failed` due to `OOMKilled`
+- **Expired** = pod and PVC removed after retention; **Restore chat** brings the chat back from archived transcripts.
+
+A dashboard module can reword these labels (`defineModule({ wording })`).
+
+## Sleep and wake (not pause/resume)
+
+Idle pods are deleted after their configured idle timeout (default 30 minutes) rather than paused in memory:
+
+- **Liveness tracks all work in flight:** Subagents, background tasks, and active write-run heartbeats count as busy so the idle timer and node autoscaler do not kill active background work.
+- **What survives sleep:** The session persistent volume (`/data`), its Service, and its git clones stay intact for the deployment's retention window (`vessel.retentionDays`).
+- **Open-PR protection:** Any vessel with an open PR is retained for at least 14 days regardless of a shorter global retention window.
+- **Pinning awake or extending disk life:** You can pin a vessel awake (**Keep warm**) or extend its disk retention (**Keep disk**) from the chat's context drawer.
+- **Waking up:** Sending a message or opening the terminal recreates the pod on the same disk. By default, waking moves the vessel onto the deployment's current org and platform images while preserving `/data` and pinned packs.
+- **Mid-turn eviction recovery:** If a node drain or unexpected pod vanish interrupts a turn in flight, Poseidon sleeps the vessel and queues a resume prompt so the agent picks up where it stopped instead of sitting idle.
+- **Machine profiles:** If a vessel runs out of memory, you can switch it to another compatible machine profile (`vessel.machineProfiles`) on the same storage class; the change applies on the next pod start.
+
+## Conversations outlive their disks (Restore)
+
+When the `transcripts` module is enabled with a configured blob bucket, each harness turn-end hook snapshots the vessel's transcript store (along with its recorded harness, model, and reasoning effort) to object storage.
+
+Once retention deletes a sleeping vessel's disk (**Expired**):
+
+- **Restoring your own expired dashboard vessel** recreates it under its **exact same vessel name**, agent, and chat IDs so PR links, fleet trees, and URLs stay intact.
+- **Restoring someone else's chat (or a deleted chat)** forks the conversation into a new vessel with the message history intact.
+
+<Aside type="caution">
+  **Transcript archiving does not back up repository files.** Restore brings back the conversation history, never uncommitted code or files from the deleted `/data` volume.
+</Aside>
+
+## Chats, forks, and rewind
+
+The dashboard is chat-first: a persistent left rail groups chats by state (`Needs you`, `Working`, `Open`, `Waiting`, `Earlier`, `Done`), and up to **four live chats** can be docked side-by-side on desktop (`≥ 1024px`).
+
+- **Main chat:** The chat that owns a piece of work, its branch, and its PRs.
+- **Fork (Claude Code only):** A sibling chat on the **same vessel and disk** that continues a copy of another chat's transcript. Because forks share `/data`, edits made in one fork are visible to the other.
+- **Retry / Rewind (Claude Code only):** Cuts a chat's conversation back to an earlier message. **Files on disk are not rolled back**—revert git changes explicitly if needed.
+- **Unread & Done:** Unread state is personal per reader and flips when an agent finishes a turn. **Mark as done** is independent of tracked work-state.
+- **Tool audit log:** Every harness reports tool calls to the gateway, surfaced in the transcript's **"What I did"** drawer.
+
+## Browser terminal & sharing
+
+Every chat stage includes a live **Terminal** tab backed by `ttyd`:
+
+- **Pod-verified admission:** The terminal and web editor bind loopback-only inside the pod behind an authenticating proxy that rejects every request lacking a fresh, gateway-signed HMAC bound to that vessel.
+- **Usability built in:** Auto-reconnecting WebSockets buffer typed keystrokes during short drops, OSC 52 copies reach your laptop clipboard, and pasted images upload directly into the pod so the agent receives a file path.
+- **Sharing & access control:** A chat opens only for its **owner**, **collaborators** (editor share), **viewers** (view-only share or `org` visibility matching the author's email domain), and **admins**. Viewers can read, fork into their own vessel and open the vessel's exposed ports (a preview link), but cannot send messages or open the terminal or the code editor. Shares propagate down a fleet tree, never up. Anyone else can click **Request access**, which appears in the author's Inbox.

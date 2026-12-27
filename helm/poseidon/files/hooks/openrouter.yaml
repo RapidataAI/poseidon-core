@@ -1,0 +1,19 @@
+{{- /* The gateway and every vessel read the endpoints; a key's Secret is named by the vessel variable that carries it.
+OPENCODE_ is the harness's reserved prefix, which no secret layer may set. */}}
+{{- with .Module.providers }}
+{{- $endpoints := list }}
+{{- $keys := list }}
+{{- range . }}
+{{- $e := omit . "apiKeySecret" }}
+{{- with .apiKeySecret }}
+{{- $env := printf "OPENCODE_PROVIDER_KEY_%s" ($e.id | upper | replace "-" "_") }}
+{{- $_ := set $e "apiKeyEnv" $env }}
+{{- $keys = append $keys (dict "name" $env "valueFrom" (dict "secretKeyRef" (dict "name" .name "key" .key))) }}
+{{- end }}
+{{- $endpoints = append $endpoints $e }}
+{{- end }}
+{{- $list := dict "name" "POSEIDON_OPENCODE_PROVIDERS" "value" (toJson $endpoints) }}
+env: {{ toJson (list $list) }}
+vessel:
+  env: {{ toJson (concat (list $list) $keys) }}
+{{- end }}

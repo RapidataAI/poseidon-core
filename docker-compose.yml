@@ -1,0 +1,89 @@
+services:
+  # docker:dind sidecar that mirrors what the K8s operator adds to every
+  # non-profiled vessel. The vessel service joins this
+  # container's network namespace below, so dockerd shows up as
+  # `localhost:2375` from inside the agent — identical to the K8s pod
+  # netns-share pattern, so the agent can run `docker compose up` against a
+  # local dev stack.
+  dind:
+    image: docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    command:
+      - dockerd
+      - --host=tcp://127.0.0.1:2375
+      - --host=unix:///var/run/docker.sock
+    # The agent's ttyd web terminal (cli mode, container port 7681) is published
+    # from this container because the agent service joins this container's netns
+    # and therefore has no listener of its own. Host port 3010 (not 3000)
+    # because many local dev stacks serve a frontend on 3000. Loopback only: the terminal is unauthenticated.
+    ports:
+      - "127.0.0.1:3010:7681"
+    volumes:
+      - dind-data:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "version"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # The org image with poseidon-platform at /opt/poseidon, as the pod sees it. Build it
+  # first with the deployment's bake file (`docker buildx bake -f docker-bake.hcl -f <deployment>/docker-bake.hcl vessel-composite --load`),
+  # or core's alone: `docker buildx bake core-composite --load && docker tag poseidon-core-composite:ci poseidon-vessel-composite:ci`. Its ttyd web
+  # terminal serves on http://localhost:3010.
+  vessel:
+    image: poseidon-vessel-composite:ci
+    pull_policy: never
+    entrypoint: ["/opt/poseidon/bin/entrypoint.sh"]
+    # Share the dind container's network namespace. Two effects:
+    #   1. dockerd at localhost:2375 (matches the K8s pod sidecar layout).
+    #   2. We cannot declare `ports:` on this service — that lives on `dind`
+    #      because the agent's process listens on dind's netns.
+    network_mode: "service:dind"
+    depends_on:
+      dind:
+        condition: service_healthy
+    env_file:
+      - path: ./vessel/.env
+        required: false
+    environment:
+      DOCKER_HOST: tcp://127.0.0.1:2375
+      # A pod mounts its PVC at /data; here the image's own agent-owned directory stands in.
+      DATA_DIR: /home/agent/data
+      # The example org image ships only Claude Code.
+      POSEIDON_HARNESS: claude
+      # No gateway signs requests here, so the terminal's audit proxy must admit them all.
+      POSEIDON_POD_AUTH: "off"
+    volumes:
+      # Only packs/platform and packs/modules are in git: copy an org or user pack under packs/orgs/<o>/ or
+      # packs/users/<u>/ to load it. Skills symlink in (live); rules copy at boot.
+      - ./packs:/opt/poseidon/share/packs:ro
+
+  # Gateway system-of-record Postgres for local dev + integration tests. The
+  # gateway requires a DATABASE_URL (Postgres is its source of truth). Point the
+  # gateway and the DB integration tests at it:
+  #   export POSEIDON_TEST_DATABASE_URL=postgres://poseidon:poseidon@localhost:5432/poseidon?sslmode=disable
+  #   export DATABASE_URL="$POSEIDON_TEST_DATABASE_URL"   # for `go run ./gateway/cmd`
+  #   export POSEIDON_AUTH_DISABLED=true                   # a local gateway with no OIDC or local login
+  gateway-db:
+    image: postgres:17
+    # Fixed dev credentials, so the port is published on loopback only.
+    environment:
+      POSTGRES_USER: poseidon
+      POSTGRES_PASSWORD: poseidon
+      POSTGRES_DB: poseidon
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - gateway-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "poseidon"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  dind-data:
+  gateway-db-data:

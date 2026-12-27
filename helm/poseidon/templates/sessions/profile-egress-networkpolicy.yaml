@@ -1,0 +1,65 @@
+{{- /*
+A profiled vessel without web reads untrusted input, so it may reach only the gateway, DNS, the agent-trace collector
+and sessions.profileEgress.cidrs on 443. Selects on the operator's labels (pkg/vesselspec LabelProfile/LabelWeb).
+*/}}
+{{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poseidon-profile-egress
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: poseidon.codes/profile, operator: Exists}
+      - {key: poseidon.codes/web, operator: NotIn, values: ["true"]}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "poseidon.namespace" $ }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: poseidon-gateway
+      ports:
+        - {protocol: TCP, port: {{ $.Values.gateway.port }}}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- range $.Values.sessions.profileEgress.dnsCIDRs }}
+        - ipBlock: {cidr: {{ . }}}
+        {{- end }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- with $.Values.sessions.profileEgress.otlpCollector }}
+    {{- if and $.Values.observability.otlp.endpoint .podLabels }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .port }}}
+    {{- end }}
+    {{- end }}
+    {{- with $.Values.sessions.profileEgress.cidrs }}
+    - to:
+        {{- range . }}
+        - ipBlock: {cidr: {{ . }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+{{- end }}

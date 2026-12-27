@@ -1,0 +1,100 @@
+---
+title: Connect GitHub
+description: Turn on core's github module so vessels clone and push with short-lived tokens and open draft pull requests as the vessel's owner, with the GitHub App's private key held only by the gateway. Covers LAN-only installs that GitHub cannot reach.
+sources:
+  - gateway/modules/github/module.go
+  - gateway/modules/github/internal/ghinstall/ghinstall.go
+  - gateway/modules/github/internal/githubapp/config.go
+  - gateway/modules/github/prsync/prsync.go
+  - helm/poseidon/values.yaml
+  - .env.example
+  - docs/design/vcs-provider.md
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+**For the platform engineer whose team works on GitHub.** At the end, an engineer connects their GitHub account once in **Settings**, and their agents clone, push and open draft pull requests in their name. Core ships the `github` module; this page switches it on.
+
+## What runs where
+
+- **The gateway holds the GitHub App's private key**, and nothing else does. For each vessel it mints hour-long installation tokens, which the vessel fetches from `GET /agent/secrets` for `git` over HTTPS. Tokens are revoked when the vessel stops.
+- **Pull requests are opened by the gateway** (`POST /agent/pr/open`), as the vessel's owner, with the account they connected under **Settings › API keys › GitHub**. That user token also stays in the gateway.
+- **Connecting also links the GitHub account to the person** (by its numeric id), so their reviews and `@`-mentions on GitHub reach their own vessels. One GitHub account belongs to one person; a second person connecting it is refused.
+- **Vessels never see the key or a person's token.** Put the module's settings under `modules.github.env` / `envFrom`, which the chart gives to the gateway container only. Never put `POSEIDON_GITHUB_APP_PRIVATE_KEY` in `vessel.*` values or in a pack's org secrets: every session would then hold a key that can mint a token for any repository the App can reach.
+
+## 1. Create the GitHub App
+
+In your organization's **Settings › Developer settings › GitHub Apps › New GitHub App**:
+
+<Steps>
+1. **Callback URL:** `https://poseidon.example.com/auth/github/callback` (your gateway's public URL). Tick **Expire user authorization tokens**.
+2. **Webhook:** active, URL `https://poseidon.example.com/webhook/github`, with a random secret. With `ingress.external.enabled`, use that host instead: it is the one that serves `/webhook/` to the internet. If GitHub cannot reach your gateway, untick **Active** and read [Without a webhook](#without-a-webhook).
+3. **Repository permissions:** Contents (read and write), Pull requests (read and write), Issues (read and write), Commit statuses (read and write), Checks (read), Actions (read), Metadata (read). Add Workflows (read and write) if agents edit `.github/workflows/`, and set `POSEIDON_GITHUB_APP_PERMISSIONS` to the full set vessel tokens get, `"workflows":"write"` included: it replaces the default set, which leaves workflows out. **Organization permissions:** Members (read).
+4. **Events** (with a webhook): Pull request, Pull request review, Pull request review comment, Issue comment, Push, Check suite, Check run, Status, Workflow run, Workflow job.
+5. Create the App, note its **App ID**, **Client ID** and URL name (slug), generate a **client secret** and a **private key** (`.pem`).
+6. **Install** the App on the organization (or account) whose repositories agents work in.
+</Steps>
+
+## 2. Store the secrets
+
+One Secret in the release namespace, its keys named after the variables the module reads:
+
+```bash
+kubectl -n poseidon create secret generic poseidon-github \
+  --from-file=POSEIDON_GITHUB_APP_PRIVATE_KEY=./acme-poseidon.private-key.pem \
+  --from-literal=POSEIDON_GITHUB_APP_CLIENT_SECRET='<client secret>' \
+  --from-literal=GITHUB_WEBHOOK_SECRET='<webhook secret>'   # omit without a webhook
+```
+
+## 3. Values
+
+Add to `deploy/values.yaml` from the [Helm guide](../kubernetes-helm/#4-write-deployvaluesyaml):
+
+```yaml
+vcs:
+  host: github.com
+  defaultNamespace: acme          # The org the App is installed on
+  allowedNamespaces: [acme]       # PR target allowlist (empty = the author's own login only)
+
+modules:
+  github:
+    enabled: true
+    env:
+      - {name: POSEIDON_GITHUB_APP_ID, value: "123456"}
+      - {name: POSEIDON_GITHUB_APP_CLIENT_ID, value: "Iv23li..."}
+      - {name: POSEIDON_GITHUB_APP_SLUG, value: acme-poseidon}
+      - {name: POSEIDON_GITHUB_APP_REDIRECT_URL, value: https://poseidon.example.com/auth/github/callback}
+      - {name: GITHUB_BOT_LOGIN, value: "acme-poseidon[bot]"}
+    envFrom:
+      - secretRef: {name: poseidon-github}
+```
+
+Every other setting (token permissions, repo scope, GitHub Enterprise host, poll interval, Renovate triage) is listed with its default in the chart's [`.env.example`](https://github.com/RapidataAI/poseidon-core/blob/main/.env.example) under "GitHub". After `helm upgrade`, each engineer opens **Settings › API keys › GitHub** and clicks **Connect GitHub**.
+
+## Without a webhook
+
+A gateway on a LAN or behind a VPN cannot receive `/webhook/github`. Leave `GITHUB_WEBHOOK_SECRET` unset and the module polls instead: every 5 minutes (`POSEIDON_EXTERNAL_PR_SYNC_INTERVAL`) it re-reads each pull request a vessel opened and replays what a webhook would have delivered.
+
+| Feature | Needs inbound webhook? |
+| --- | --- |
+| Connect GitHub (OAuth; the redirect goes through the engineer's browser) | No |
+| `git clone` / `push` with per-vessel tokens | No |
+| Opening draft pull requests as the vessel's owner | No |
+| A merge, close, reopen or ready-for-review moving the vessel's work along | No, heard at the next poll |
+| New commits on the PR's branch | No, heard at the next poll |
+| Reviews, `@`-mentions of the bot and replies in its inline threads waking the vessel | No, heard at the next poll |
+| CI results: a failing check waking the vessel, CI status on the PR | **Yes** |
+| Triage of failing PRs from Renovate and other bots (opt-in, `POSEIDON_RENOVATE_TRIAGE_ENABLED`) | **Yes** |
+| Events within seconds instead of minutes | **Yes** |
+
+Switching an install from a webhook to polling replays nothing: a PR linked while the webhook was on starts from its state at the first poll. Each poll costs four GitHub API calls per open tracked PR and one per closed one (at most 50, watched for a reopen), charged to the App installation's hourly budget.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| PR open answers `501 vcs_not_configured` | `modules.github.enabled` is not `true`. |
+| PR open answers `428 github_not_connected` | The vessel's owner has not connected GitHub in Settings. |
+| **Connect GitHub** answers `501` | `POSEIDON_GITHUB_APP_CLIENT_ID` is unset. |
+| `/health` reports the `github` module failed, its log naming `POSEIDON_GITHUB_APP_PRIVATE_KEY`; PR open answers `503` | `POSEIDON_GITHUB_APP_ID` is set but the Secret's key is missing or empty. |
+| `git push` from a vessel is refused | The App is not installed on that repository's owner, or lacks Contents write. |

@@ -1,0 +1,22 @@
+containers:
+- command:
+  - /opt/poseidon/bin/entrypoint.sh
+  env:
+  - name: POSEIDON_BIN
+    value: /opt/poseidon/bin
+  - name: POSEIDON_MODULES
+  image: org
+  name: agent
+  resources: {}
+  volumeMounts:
+  - mountPath: /opt/poseidon
+    name: poseidon-platform
+    readOnly: true
+- image: docker
+  name: dind
+  resources: {}
+volumes:
+- image:
+    pullPolicy: IfNotPresent
+    reference: reg/poseidon-platform:v1
+  name: poseidon-platform

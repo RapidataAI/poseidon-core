@@ -1,0 +1,75 @@
+# Secrets - never commit
+*.pem
+*.key
+.env
+.env.*
+# The committed inventory of every env var the binaries read. It holds names,
+# defaults and comments — never values — and .env.* above would otherwise
+# silently swallow it (which is why it was missing for so long).
+!.env.example
+credentials.json
+.credentials.json
+
+# Local agent settings
+.claude/settings.local.json
+
+# Local agent iteration artifacts
+agent/runs/
+
+# Go
+bin/
+vendor/
+# Locally-built binaries (compiled in their respective Dockerfiles for prod).
+/poseidon-init
+/poseidon-gateway
+/poseidon-runner
+/poseidon-app
+# `go build ./cmd/` run from inside gateway/ lands the binary here rather than at
+# the root the Dockerfile uses; a stale one was committed for months before this.
+gateway/poseidon-gateway
+cmd/poseidon-build/poseidon-build
+
+# Docker
+.docker/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+cover.out
+
+# Frontend (React dashboard)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Public documentation site (Astro Starlight)
+website/node_modules/
+website/dist/
+website/.astro/
+# Vite build output embedded into the gateway binary; built in CI / locally via
+# `npm run build`. Keep only the .gitkeep so //go:embed all:dist stays valid.
+gateway/internal/web/dist/*
+!gateway/internal/web/dist/.gitkeep
+
+# Vendored Helm subchart archives (ArgoCD builds them from Chart.lock)
+helm/poseidon/charts/
+
+# Org and team packs live in the gateway's pack store; a local copy goes here.
+/packs/orgs/
+/packs/teams/
+/packs/users/
+
+# @poseidon/dashboard package build (npm run build:package)
+frontend/lib/
+frontend/vite-plugin.js
+frontend/vite-plugin.d.ts
+
+# A local Go workspace over core and a deployment's own Go module (go work init . ./<dir>).
+/go.work
+/go.work.sum

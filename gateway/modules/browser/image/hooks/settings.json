@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "tool.finished": [
+      {"matcher": "mcp/playwright/browser_.*", "hooks": [{"type": "command", "command": "${MODULE}/hooks/recording-mark"}]}
+    ]
+  }
+}

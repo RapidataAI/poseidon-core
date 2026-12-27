@@ -1,0 +1,216 @@
+{{- define "poseidon.operatorDeployment" -}}
+{{- $hooks := include "poseidon.moduleHooks" . | fromJson -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poseidon-operator
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+  {{- with include "poseidon.annotations" (list .Values.operator.annotations (include "poseidon.loadedConfigMaps" (concat ($hooks.operatorEnvFrom | default list) ($hooks.operatorEnv | default list)) | fromJsonArray)) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+spec:
+  replicas: {{ .Values.operator.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: poseidon-operator
+        app.kubernetes.io/component: operator
+        {{- with include "poseidon.podLabels" . }}{{ . | nindent 8 }}{{- end }}
+    spec:
+      serviceAccountName: poseidon-operator
+      # Kubelet injects ~4 env vars per Service port in the namespace, and every
+      # retained vessel keeps a Service: at ~900 Services the environment passed
+      # the kernel's exec limit and the container died on
+      # "exec: argument list too long" before main. Nothing here reads them.
+      enableServiceLinks: false
+      {{- include "poseidon.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: manager
+          image: {{ include "poseidon.image" (dict "Values" .Values "Chart" .Chart "key" "operator") | quote }}
+          args:
+            - --leader-elect
+            - --health-probe-bind-address=:8081
+            # Prometheus-format debugging view (TokenReview/SubjectAccessReview
+            # gated). NOT the production transport — metrics push over OTLP.
+            - --metrics-bind-address=:8443
+          {{- with $hooks.operatorEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- with $hooks.operatorEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with .Values.operator.leaderElectionID }}
+            - name: POSEIDON_LEADER_ELECTION_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.operator.vesselConcurrency }}
+            - name: POSEIDON_VESSEL_CONCURRENCY
+              value: {{ . | quote }}
+            {{- end }}
+            # Also inherited by the write-run sidecar the operator stamps onto
+            # vessel pods, which is the only way that container gets a level.
+            {{- include "poseidon.logLevelEnv" . | nindent 12 }}
+            {{- include "poseidon.otelEnv" (dict "root" . "key" "operator") | nindent 12 }}
+            - name: POSEIDON_AGENT_OTEL_CAPTURE_CONTENT
+              value: {{ .Values.observability.otlp.captureAgentContent | quote }}
+            {{- if .Values.vessel.baseDomain }}
+            - name: SESSION_BASE_DOMAIN
+              value: {{ .Values.vessel.baseDomain | quote }}
+            {{- end }}
+            {{- if and .Values.vessel.baseDomain (eq (include "poseidon.sessionScheme" .) "http") }}
+            - name: SESSION_SCHEME
+              value: http
+            {{- end }}
+            {{- with include "poseidon.tcpHost" . }}
+            - name: SESSION_TCP_HOST
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.orgEnv.secretName }}
+            - name: POSEIDON_ORG_ENV_SECRET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.imagePullSecret.enabled }}
+            - name: POSEIDON_VESSEL_PULL_SECRET
+              value: {{ .Values.imagePullSecret.secretName | quote }}
+            {{- end }}
+            - name: POSEIDON_VESSEL_MODULES
+              value: {{ include "poseidon.vesselModules" . | quote }}
+            {{- with $hooks.vesselEnv }}
+            - name: POSEIDON_VESSEL_EXTRA_ENV
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with $hooks.connectors }}
+            - name: POSEIDON_RUNNER_CONNECTORS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with .Values.orgEnv.caCertKeys }}
+            - name: POSEIDON_ORG_CA_CERT_KEYS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- if .Values.ingress.enabled }}
+            - name: SESSION_GATEWAY_CLASS
+              value: {{ .Values.ingress.envoy.gatewayClassName | quote }}
+            - name: SESSION_GATEWAY_NAME
+              value: poseidon-sessions
+            {{- end }}
+            {{- if .Values.vessel.retentionDays }}
+            - name: POSEIDON_RETENTION_DAYS
+              value: {{ .Values.vessel.retentionDays | quote }}
+            {{- end }}
+            - name: POSEIDON_REPIN_PLATFORM_ON_WAKE
+              value: {{ .Values.vessel.repinPlatformOnWake | quote }}
+            - name: POSEIDON_RUNNER_MODE
+              value: {{ .Values.vessel.runner.mode | quote }}
+            - name: POSEIDON_DIND_MODE
+              value: {{ .Values.vessel.dind.mode | quote }}
+            {{- with .Values.vessel.dind.mtu }}
+            - name: POSEIDON_DIND_MTU
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.vessel.dind.image }}
+            - name: POSEIDON_DIND_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.vessel.sessionCertIssuer }}
+            - name: SESSION_CERT_ISSUER
+              value: {{ .Values.vessel.sessionCertIssuer | quote }}
+            {{- end }}
+            - name: CLUSTER_DOMAIN
+              value: {{ .Values.global.clusterDomain | default "cluster.local" | quote }}
+            - name: VESSEL_IMAGE
+              value: {{ include "poseidon.vesselImage" . | quote }}
+            {{- include "poseidon.platformEnv" . | nindent 12 }}
+            {{- with .Values.vessel.agentCpuRequest }}
+            - name: POSEIDON_AGENT_CPU_REQUEST
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.vessel.agentMemoryRequest }}
+            - name: POSEIDON_AGENT_MEMORY_REQUEST
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.vessel.nodeSelector }}
+            - name: POSEIDON_VESSEL_NODE_SELECTOR
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with .Values.vessel.tolerations }}
+            - name: POSEIDON_VESSEL_TOLERATIONS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- include "poseidon.machineProfilesEnv" . | nindent 12 }}
+            {{- with .Values.vessel.storage.storageClass }}
+            - name: POSEIDON_SESSION_STORAGE_CLASS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if or .Values.gateway.oidc.enabled .Values.ingress.enabled }}
+            - name: GATEWAY_PORT
+              value: {{ .Values.gateway.port | quote }}
+            {{- end }}
+            {{- with .Values.gateway.publicURL | default (and .Values.ingress.host (printf "https://%s" .Values.ingress.host)) }}
+            # Dashboard origin; vessels link their chat as POSEIDON_SESSION_URL from it.
+            - name: GATEWAY_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: GATEWAY_SERVICE_URL
+              value: "http://poseidon-gateway.{{ include "poseidon.namespace" . }}.svc.{{ .Values.global.clusterDomain | default "cluster.local" }}:{{ .Values.gateway.port }}"
+            {{- with .Values.vessel.runner.gatewayURL }}
+            - name: POSEIDON_RUNNER_GATEWAY_URL
+              value: {{ . | quote }}
+            {{- end }}
+            # Namespace the gateway creates Vessels in; fleet metrics list it.
+            - name: VESSEL_NAMESPACE
+              value: {{ include "poseidon.sessionsNamespace" . | quote }}
+            {{- if .Values.sessions.namespace }}
+            # Where session HTTPRoute /__poseidon/wake rules find the gateway Service.
+            - name: POSEIDON_GATEWAY_NAMESPACE
+              value: {{ include "poseidon.namespace" . | quote }}
+            {{- end }}
+            {{- with (include "poseidon.vcsEnv" .) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          ports:
+            - containerPort: 8081
+              name: health
+              protocol: TCP
+            - containerPort: 8443
+              name: metrics
+              protocol: TCP
+          # timeoutSeconds defaults to 1, which is too twitchy for this
+          # process: the startup resync reconciles every Vessel in the
+          # cluster (hundreds), and a GC pause or CPU-throttled burst past
+          # 1s used to fail the probe and get the operator killed
+          # mid-resync — leaving queued prompts stranded on slept vessels.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.operator.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+{{- end -}}
+{{- include "poseidon.checkedDeployment" (include "poseidon.operatorDeployment" .) }}

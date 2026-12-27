@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The playwright MCP server, recording every browser context to WebM under $DATA_DIR/recordings, with the
+# server that serves those clips to a PR's reviewers (pr-body.d/recording links it) started once per pod.
+set -uo pipefail
+M="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+rec="${DATA_DIR:-/data}/recordings"
+mkdir -p "$rec/clips" "$rec/.thumbs"
+if [[ ! -s "$rec/.token" ]]; then
+    rm -f "$rec/.token"
+    # Concurrent launches each write their own and the first rename wins, so every reader sees one token.
+    tmp="$(mktemp "$rec/.token.XXXXXX")" && od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$tmp" \
+        && { [[ -s "$rec/.token" ]] || ln "$tmp" "$rec/.token" 2>/dev/null; }; rm -f "$tmp"
+fi
+cfg="$(mktemp "$rec/.config.XXXXXX")"
+printf '{ "browser": { "contextOptions": { "recordVideo": { "dir": "%s", "size": { "width": 1280, "height": 720 } } } } }\n' \
+    "$rec/clips" > "$cfg" && chmod 0644 "$cfg" && mv -f "$cfg" "$rec/playwright-mcp-config.json"
+
+port=8930
+if ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    ffmpeg=$(compgen -G "$M/ms-playwright/ffmpeg-*/ffmpeg-linux" | sort | head -n1)
+    log="${POSEIDON_RUNTIME_DIR:-/tmp}/recording-server.log"
+    env -u LD_LIBRARY_PATH POSEIDON_RECORDING_PORT="$port" POSEIDON_RECORDING_DIR="$rec/clips" \
+        POSEIDON_RECORDING_CACHE="$rec/.thumbs" POSEIDON_RECORDING_TOKEN="$(cat "$rec/.token")" \
+        POSEIDON_RECORDING_FFMPEG="$ffmpeg" setsid node "$M/libexec/recording-server.mjs" >>"$log" 2>&1 </dev/null &
+fi
+
+exec "$M/playwright/bin/playwright-mcp" --headless --isolated --no-sandbox \
+    --executable-path "$M/chromium" --config "$rec/playwright-mcp-config.json" "$@"

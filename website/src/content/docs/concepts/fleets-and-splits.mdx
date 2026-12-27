@@ -1,0 +1,72 @@
+---
+title: Fleets & Task Splitting
+description: How Poseidon decomposes multi-repo or multi-part work into a recursive tree of Vessels, auto-approves small splits within a budget, and rolls status up.
+sources:
+  - GLOSSARY.md
+  - docs/design/feature-orchestration.md
+  - gateway/modules/splits/tree.go
+  - packs/modules/splits/skills/decompose-feature/SKILL.md
+---
+
+import FlowPlate from '../../../components/FlowPlate.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+When a task fits one repository and one pull request, a single vessel handles it start to finish. When work spans multiple repositories or breaks cleanly into independently reviewable PRs, enabling the **`splits` module** (`modules.splits.enabled: true`) lets a vessel decompose the task into a **fleet** of child vessels under a **flagship**.
+
+## The recursive vessel model
+
+Poseidon has no separate "conductor" vs. "worker" resource type. Every node is an ordinary `Vessel` that decides to either:
+
+- **Act as a leaf:** clone one repo, implement, test, and open a PR itself; or
+- **Act as a conductor (flagship):** propose subtasks and coordinate the resulting **fleet** of child vessels. Each child faces the exact same choice recursively.
+
+<FlowPlate
+  title="One feature, two repositories"
+  fork
+  steps={[
+    ['wheel', 'Flagship vessel', 'Add webhook signature verification to the backend and SDK.'],
+    ['ship', 'Fleet vessel 1', 'Backend API and tests → PR #1'],
+    ['ship', 'Fleet vessel 2', 'Python SDK client → PR #2'],
+  ]}
+  paths={[
+    ['Each child', 'Flagship vessel', 'Each vessel reports back when its part is complete.'],
+  ]}
+/>
+
+Parent/child lineage is stamped server-side from the calling vessel's identity, so an agent cannot forge tree relationships.
+
+## Fleets vs. harness subagents
+
+Use the right tool for the level of isolation you need:
+
+| Mechanism | Scope | Workspace & PRs | Visibility |
+| --- | --- | --- | --- |
+| **Harness subagents** (e.g., Claude Code subagents) | Inside one vessel pod | Share the same `/data` disk and one PR | Subagent activity keeps the vessel busy; output stays in the parent chat |
+| **Fleet vessels** (`splits` module) | Separate Kubernetes `Vessel` pods | Independent PVCs, git branches, and independently reviewable PRs | Each child has its own chat, terminal, model/effort, and tracked work-state |
+
+## Auto-approval budget vs. human approval
+
+To keep small splits fast while preventing runaway fan-out, Poseidon enforces two layers of bounds:
+
+- **Structural hard caps:** A feature tree is hard-capped at **depth 6** and **50 total vessels**.
+- **Auto-approval window:** A split spawns immediately without pausing for a human **only** when all of the following hold:
+  1. Children stay at or within **depth 3**.
+  2. Total auto-spawned vessels stay within **5 vessels** (plus any budget extension a human explicitly granted).
+  3. Every child inherits the flagship's model (or explicitly names the exact same model—any different model, even a cheaper one, requires human approval), requests no higher reasoning effort than the flagship, and uses the `standard` machine profile.
+  4. No subtask is marked `detached`.
+
+Whenever a split exceeds those rules—or requests a **detached** top-level root vessel for unrelated work—the gateway parks it as a **decomposition proposal** in the proposing chat and your Inbox. On the approval card you can edit subtask goals, drop tasks, pick a different model or effort per child, or grant extra auto-approval budget before spawning.
+
+Untouched child rows inherit their flagship's effective model and effort at spawn time, including any mid-chat switch you made on the parent.
+
+## Work-state roll-up & completion reporting
+
+A flagship's work-state folds passively over its non-detached children:
+- **`building`** while any child is not yet `done`;
+- **`done`** once every child is `done`.
+
+Passive roll-up never wakes a sleeping flagship unnecessarily. Instead, **a finished fleet vessel reports up to its flagship itself**: when a child transitions to `done`, Poseidon wakes that child with its PRs' final state so it sends a concise summary back to its parent. Vessels can also message sibling or other owned chats when coordinating handoffs.
+
+<Aside type="note">
+  Sharing, unsharing, or transferring ownership of a flagship propagates **down** its fleet tree (and new fleet vessels inherit the flagship's existing shares), never upward.
+</Aside>

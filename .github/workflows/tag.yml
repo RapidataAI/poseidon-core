@@ -1,0 +1,72 @@
+name: Tag
+
+# Tags every push to main as the next patch vX.Y.Z, or the next minor when a PR merged since the last tag carries the
+# label breaking, and dispatches release.yml for it; the nightly schedule and manual dispatch retry any newest tag without a GitHub Release.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: tag
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+  pull-requests: read
+
+jobs:
+  tag:
+    name: Tag and release
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Tag main HEAD
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "::notice ::main moved on; skipping superseded push"
+            exit 0
+          fi
+          target=$(git rev-parse HEAD)
+          existing=$(git tag --points-at "$target" 'v*.*.*' --sort=-v:refname | head -1)
+          if [ -n "$existing" ]; then
+            echo "::notice ::$target is already tagged $existing"
+            exit 0
+          fi
+          last=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1)
+          IFS=. read -r major minor patch <<<"${last#v}"
+          breaking=0
+          for sha in $(git rev-list "$last..$target"); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
+              --jq '[.[] | select(.merged_at and any(.labels[]; .name == "breaking"))] | length')
+            [ "$n" = 0 ] || breaking=1
+          done
+          next="v${major:-0}.${minor:-1}.$(( ${patch:--1} + 1 ))"
+          if [ "$breaking" = 1 ]; then next="v$major.$((minor + 1)).0"; fi
+          git tag "$next" "$target" && git push origin "$next"
+          echo "::notice ::Tagged $target as $next"
+      - name: Release the newest tag
+        run: |
+          tag=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1)
+          [ -n "$tag" ] || exit 0
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice ::$tag is already released"
+            exit 0
+          fi
+          active=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --branch "$tag" \
+            --json status --jq '[.[] | select(.status != "completed")] | length')
+          if [ "$active" != "0" ]; then
+            echo "::notice ::a release of $tag is already running"
+            exit 0
+          fi
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$tag" -f tag="$tag"
+          echo "::notice ::Dispatched release.yml for $tag"

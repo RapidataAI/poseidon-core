@@ -1,0 +1,7 @@
+{{- $prefix := .Module.prefix }}
+{{- if and (or .Module.bucket (dig "bucket" "" (.Values.storage | default dict))) (kindIs "string" $prefix) (ne $prefix "transcripts/") }}
+env:
+  # "" is the bucket's root, which the gateway tells from an unset prefix by "/".
+  - name: POSEIDON_TRANSCRIPTS_PREFIX
+    value: {{ $prefix | default "/" | quote }}
+{{- end }}

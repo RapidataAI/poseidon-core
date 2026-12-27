@@ -1,0 +1,565 @@
+---
+title: Deploy for Your Team
+description: Stand Poseidon up for an engineering team on EKS, AKS, GKE, or self-managed Kubernetes. A private deployment repo, a CI-built org image, Secrets, one values file, a Helm or Argo CD install, and upgrades.
+sources:
+  - README.md
+  - SECURITY.md
+  - examples/org/image/Dockerfile
+  - helm/poseidon/values.yaml
+  - helm/poseidon/templates/namespace.yaml
+  - helm/poseidon/templates/gateway/deployment.yaml
+  - docs/design/blob-storage.md
+  - docs/design/authz.md
+  - docs/design/modules.md
+  - docs/design/vcs-provider.md
+  - docs/design/vessel-runtime.md
+  - docs/design/model-and-credentials.md
+  - helm/poseidon/values-quickstart.yaml
+  - helm/poseidon/templates/envoy/proxy.yaml
+  - helm/poseidon/templates/gateway/external-ingress.yaml
+  - gateway/internal/db/migrations/000150_baseline.up.sql
+  - gateway/internal/db/db.go
+  - gateway/modules/claude/claudecred/claudecred.go
+  - gateway/modules/claude/image/harnesses/claude/boot
+  - pkg/vesselspec/vessel.go
+  - operator/internal/controller/vessel_pods.go
+  - operator/internal/controller/dind_sidecar.go
+  - operator/internal/controller/vessel_controller.go
+  - .github/workflows/tag.yml
+  - .github/workflows/release.yml
+  - gateway/server/server.go
+  - gateway/modules/claude/usage.go
+  - docs/design/agent-tracing.md
+  - docs/design/write-access.md
+  - helm/poseidon/templates/sessions/session-egress-networkpolicy.yaml
+  - helm/poseidon/templates/operator/deployment.yaml
+---
+
+import { Tabs, TabItem, Steps, Aside } from '@astrojs/starlight/components';
+import { teamPrompt } from '../../../components/setupPrompts';
+import AgentPrompt from '../../../components/AgentPrompt.astro';
+
+**For the platform engineer standing Poseidon up for a team.** At the end, engineers sign in through your identity provider at `https://poseidon.example.com`, launch vessels on your cluster from an org image your CI builds, and you can upgrade the whole install with a two-line pull request.
+
+## Pre-flight: what to ask your platform team
+
+Forward this table as-is. Each row is one prerequisite, who usually owns it, and the exact request to make.
+
+| Have it? | Prerequisite | Who usually owns it | What to ask for |
+| --- | --- | --- | --- |
+| ☐ | Kubernetes namespace and Helm access | Platform / cluster admins | Two namespaces (`poseidon`, `poseidon-sessions`) and rights to install a chart that adds one CRD (`Vessel`) and cluster-scoped RBAC |
+| ☐ | A dedicated node pool for vessels | Platform | An autoscaling pool, tainted and labelled for agent pods only, spanning every zone your disks live in ([Sizing and cost](#sizing-and-cost) has the per-vessel requests) |
+| ☐ | Docker isolation | Platform / security | A `gvisor` RuntimeClass on that pool (GKE Sandbox on GKE), or sign-off to run privileged Docker sidecars on it ([On EKS](#on-eks)) |
+| ☐ | `ReadWriteOnce` StorageClass | Platform | The class name, attachable from the vessel pool |
+| ☐ | Envoy Gateway | Platform / networking | Envoy Gateway and the Gateway API CRDs installed. It gets its own load balancer and does not replace your ingress controller |
+| ☐ | cert-manager and two issuers | Platform / security | A public `ClusterIssuer` for the dashboard, and an internal CA `ClusterIssuer` if engineers should open dev servers from sessions |
+| ☐ | DNS | Networking / DNS owners | Two records on one domain you control: `poseidon.example.com` and `*.poseidon.example.com`, pointing at the Envoy load balancer |
+| ☐ | PostgreSQL | Database / platform | A database and user on managed Postgres, with `pgcrypto` created or creatable by that user, and its CA bundle |
+| ☐ | OIDC client | Identity / IT | An authorization-code client with PKCE, redirect URL `https://poseidon.example.com/auth/callback`, and a `groups` claim if you map roles from IdP groups |
+| ☐ | Private container registry | Platform / CI | A private repository for the org image (it contains Claude Code) and a pull secret for the cluster |
+| ☐ | Secrets delivery | Platform / security | Either rights to create three Kubernetes Secrets, or an External Secrets `SecretStore` the chart can read from |
+| ☐ | Blob storage *(optional)* | Platform | An S3-compatible or GCS bucket and an identity for the `poseidon-gateway` ServiceAccount |
+| ☐ | GitHub App *(optional)* | GitHub org admins | Approval to create and install a GitHub App ([Connect GitHub](../github/)) |
+| ☐ | Model credentials | Each engineer, or whoever holds the org's AI budget | A Claude subscription or Anthropic API key per person, or an OpenRouter key ([Who pays for what](#who-pays-for-what)) |
+
+The rows that usually take longest are the ones that need another team's change: the DNS records (or delegating a subdomain), the wildcard certificate (a wildcard from Let's Encrypt needs a DNS-01 challenge, so cert-manager needs write access to that DNS zone), and registering the OIDC client. Ask for those first. The rest are installs you can do yourself once you have cluster rights.
+
+## Paste one prompt
+
+Give this prompt to a coding agent that can run commands against your cluster. It follows this guide with you, step by step.
+
+<AgentPrompt prompt={teamPrompt} />
+
+The starter's setup skill moves you to your own private copy of the template, detects what it can and asks for the rest, verifies each prerequisite (Envoy Gateway, cert-manager, DNS, the Postgres extensions, OIDC discovery), writes and renders `deploy/values.yaml`, then installs and checks the result. It never takes a secret through the chat. Inside the cloned starter, Claude Code also offers it as `/setup-poseidon`.
+
+<Aside type="tip" title="Only evaluating?">
+  You don't need any of this to try Poseidon. The [local quickstart](../../start/quickstart/) runs on `kind`, `minikube`, or Docker Desktop with bundled Postgres and a local admin login. Nothing from it carries over here, so start this guide from a clean namespace.
+</Aside>
+
+## Before you start
+
+This is the full list of what a team deployment needs. Prepare it before step 1.
+
+1. **Kubernetes and Helm:** a cluster with Helm 3.19+ (or Helm 4) and a `ReadWriteOnce` StorageClass for session volumes.
+2. **Envoy Gateway:** the controller and Gateway API CRDs installed on the cluster. The chart renders the dashboard and session routes for it (`ingress.enabled: true`).
+3. **DNS and TLS:** cert-manager, a public `ClusterIssuer` for the dashboard and session hosts, and wildcard DNS for `*.<vessel.baseDomain>`. Exposed ports additionally need an **internal CA** `ClusterIssuer` (see [Operating notes](#operating-notes)).
+4. **PostgreSQL:** reachable from the gateway. Any PostgreSQL 13 or newer: its migrations run `CREATE EXTENSION IF NOT EXISTS pgcrypto`, so either the gateway's database user may create extensions or you create it once beforehand.
+5. **An OIDC client:** authorization code + PKCE, with redirect URL `https://poseidon.example.com/auth/callback`.
+6. **A private container registry** for your org vessel image (GHCR works).
+7. **A web browser** for whoever finishes setup: steps 1–5 run from a terminal or your GitOps tool, but signing in, adding a Claude credential and editing the org pack happen only in the dashboard (see [What needs a browser](#what-needs-a-browser)).
+8. **Blob storage *(optional)*:** an S3-compatible bucket, a GCS bucket, or a filesystem PVC on a single-replica gateway. Needed for chat attachments (pasted or dropped files), the file dump, transcript archive, Salvage, and the pack tarball cache. Without it the composer refuses attachments and says why.
+9. **A GitHub App *(optional)*:** for agents to push and open pull requests, enable core's `github` module ([Connect GitHub](../github/)). Without it the gateway boots cleanly, sessions work, and opening a pull request answers `501 vcs_not_configured`. Other code hosts need a provider module of your own (see [Extending Poseidon](../../extend/extending-poseidon/)).
+
+### What a managed cluster already gives you
+
+Most of the list is cluster plumbing you may already run. This table shows what is usually left to add on a managed cluster.
+
+| You need | Managed GKE | Amazon EKS | What you add |
+| --- | --- | --- | --- |
+| `ReadWriteOnce` StorageClass | Persistent Disk CSI classes | EBS CSI driver (an add-on) | Nothing if it exists; name it in `vessel.storage.storageClass` |
+| Envoy Gateway + Gateway API CRDs | Not included (GKE's own Gateway controller is a different implementation) | Not included | Install Envoy Gateway ([gateway.envoyproxy.io](https://gateway.envoyproxy.io)) |
+| cert-manager + issuers | Not included | Not included | cert-manager, a public `ClusterIssuer`, and an internal CA `ClusterIssuer` if you want exposed ports |
+| Wildcard DNS | Cloud DNS | Route 53 | Records for the dashboard host and `*.<vessel.baseDomain>`, pointing at the Envoy load balancer |
+| PostgreSQL with `pgcrypto` | Cloud SQL for PostgreSQL supports it | Amazon RDS for PostgreSQL supports it | A database and user; check your engine version against the provider's extension table |
+| OIDC client | Any OIDC IdP (Google, Okta, Entra ID, Keycloak, …) | Same | One client with the redirect URL above |
+| A `gvisor` RuntimeClass for the chart's default `vessel.dind.mode: gvisor` | GKE Sandbox node pool | Not provided | On GKE, a Sandbox pool. Elsewhere, install `runsc` yourself or set `vessel.dind.mode: privileged` on a dedicated node pool |
+
+Envoy Gateway does not replace an ingress controller you already run. The chart creates its own `GatewayClass` (`poseidon-envoy`) and `EnvoyProxy`, which get their own `LoadBalancer` Service. The optional public webhook ingress (`ingress.external`) is a standard `Ingress` on the IngressClass you name in `ingress.external.className`, or your cluster's default.
+
+### On EKS
+
+The chart's default `vessel.dind.mode: gvisor` needs a RuntimeClass named `gvisor`, and EKS does not provide one. A vessel scheduled without it is refused and goes `Failed` (`pod_invalid`). Pick one of two options before you install.
+
+| Option | What you do | What you give up |
+| --- | --- | --- |
+| Install gVisor yourself | Install `runsc` on the vessel node group, create a `RuntimeClass` named `gvisor` for it, and point `vessel.nodeSelector` / `tolerations` (and each machine profile's own) at that group | You maintain `runsc` on the node group; check `docker run` and compose in one vessel ([Docker isolation](https://github.com/RapidataAI/poseidon-core/blob/main/docs/design/vessel-runtime.md)) before rolling out |
+| `vessel.dind.mode: privileged` on a dedicated node group | Taint and label a node group for vessels only, and set `vessel.nodeSelector` and `vessel.tolerations` to match | Node isolation. The Docker daemon the agent controls is root on its node, so a prompt-injected agent can become node root and read co-tenant vessels' credentials, runner tokens and in-flight run bundles on that node ([residual risk](https://github.com/RapidataAI/poseidon-core/blob/main/docs/design/write-access.md)) |
+
+If you choose privileged, contain the node:
+
+- **Dedicated node group.** Vessels, module workloads built on `operator/podkit` and the optional balloon pods all use `vessel.nodeSelector` and `vessel.tolerations`. Write-run pods of sleeping vessels default to the same node selector and tolerations; `vessel.runner.pod.nodeSelector` and `tolerations` override or extend them. The label and taint names are yours; the chart expects none in particular. Keep control-plane workloads and anything else off this group.
+- **Instance metadata.** Keep `sessions.networkPolicy.blockMetadataServer: true` (the default) so session pods cannot reach `169.254.169.254` (and the IPv6 metadata address). NetworkPolicies take effect only if your CNI enforces them; with the Amazon VPC CNI that means turning on its network policy support. Also configure the node group's launch template with IMDSv2 required and a hop limit of 1, an AWS setting that stops pods outside the host network from reaching the instance metadata service. Neither control holds against node root, so keep the node role's IAM permissions to what nodes need.
+- **Gateway identity.** Give the gateway S3 access through IRSA or EKS Pod Identity ([Blob storage](#blob-storage-optional)) rather than the node's instance role. The chart gives the gateway and operator no toleration for your vessel taint, so they stay off that group.
+
+**How much work is left.** If you already run cert-manager, a managed Postgres, and an OIDC IdP, the new pieces are Envoy Gateway, two DNS records, the org image CI build (step 2), and one values file (step 4). If you also run External Secrets, keep the chart's default `secrets.mode: external-secrets` and skip the `kubectl create secret` commands in step 3.
+
+## 1. Create your deployment repo
+
+Do **not** fork `poseidon-core`: a fork conflicts on every release. Instead, keep a small private repository in your organization (for example `acme/poseidon`) that pins a `poseidon-core` release and holds only what is yours:
+
+```text
+acme/poseidon/
+├── .github/workflows/build-image.yml   # Builds and pushes your org vessel image
+├── image/
+│   ├── Dockerfile                      # FROM ghcr.io/rapidataai/poseidon-core-os:<tag> + Claude Code + your toolchains
+│   ├── which.golden                    # Commands your image puts on PATH, checked in CI
+│   └── init.d/                         # Optional boot hooks copied to /opt/org/init.d/
+└── deploy/
+    └── values.yaml                     # Your Helm values (step 4)
+```
+
+The quickest way to get this tree is the **[poseidon-starter](https://github.com/RapidataAI/poseidon-starter)** template: open it, click **Use this template → Create a new repository**, and make the new repository **private** (it publishes an image containing Claude Code, which must stay in a private registry). To build it by hand instead, create the same files; [Customize Your Org Image](../org-image/) has the Dockerfile and the CI workflow.
+
+Ignore the starter's `deploy/values-quickstart.yaml`; it belongs to the local quickstart.
+
+Org rules, skills, secrets, and MCP servers do **not** go in this repo. They live in the dashboard's versioned pack store (step 7), so changing them needs no rebuild or redeploy.
+
+## 2. Build your org image
+
+No public Poseidon image ships Claude Code, so deployments using Claude Code build one image of their own, `FROM poseidon-core-os`, with Claude Code and their team's toolchains (if you only run OpenCode and need no extra toolchains, bare `ghcr.io/rapidataai/poseidon-core-os` works with `modules.openrouter.enabled: true` and `images.modules.repository: ghcr.io/rapidataai/poseidon-core-module-{id}`). Push to `main` and `.github/workflows/build-image.yml` builds it, checks `which.golden`, and pushes `ghcr.io/<your-org>/poseidon-vessel:<git-sha>`.
+
+Note the SHA: it is `images.vessel.tag` in step 4. Pin the `OS_IMAGE` tag in `image/Dockerfile` to the same `poseidon-core` release you deploy. Toolchains, boot hooks, and the CI workflow are covered in [Customize Your Org Image](../org-image/).
+
+## 3. Create the namespace and Secrets
+
+This guide pre-creates the release namespace, so the values file sets `global.createNamespace: false`, and creates Secrets directly, so it sets `secrets.mode: existing`. The chart's default is `external-secrets`, which syncs the same Secrets from a `SecretStore` through the External Secrets Operator; use that instead if your cluster runs it.
+
+```bash
+kubectl create namespace poseidon
+
+kubectl -n poseidon create secret generic poseidon-gateway-db-url \
+  --from-literal=DATABASE_URL='postgres://poseidon:CHANGE_ME@pg.example.internal:5432/poseidon?sslmode=verify-full&sslrootcert=/etc/poseidon/pg-ca/ca.crt'
+kubectl -n poseidon create secret generic poseidon-oidc-cookie \
+  --from-literal=OIDC_COOKIE_SECRET="$(openssl rand -hex 32)"
+kubectl -n poseidon create secret generic poseidon-oidc-client \
+  --from-literal=OIDC_CLIENT_SECRET='CHANGE_ME'
+
+# Only if DATABASE_URL uses sslmode=verify-full:
+kubectl -n poseidon create secret generic poseidon-pg-ca \
+  --from-file=ca.crt=./rds-ca-bundle.pem
+# Only if your org image sits in a private registry (vessel pods pull with imagePullSecret.secretName);
+# repeat it in poseidon-sessions once step 5 has created that namespace:
+kubectl -n poseidon create secret docker-registry ghcr-pull-secret \
+  --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>
+```
+
+| Secret | Key | Helm value | What it holds |
+| --- | --- | --- | --- |
+| `poseidon-gateway-db-url` | `DATABASE_URL` | `database.urlSecretName` | Postgres URI; the database needs `pgcrypto`, and up to 25 connections per gateway replica unless the URL sets `pool_max_conns` |
+| `poseidon-oidc-cookie` | `OIDC_COOKIE_SECRET` | `gateway.oidc.cookieSecretName` | `openssl rand -hex 32` |
+| `poseidon-oidc-client` | `OIDC_CLIENT_SECRET` | `gateway.oidc.clientSecretName` | From your IdP (omit for `clientAuth: none` or `assertion`) |
+| `poseidon-pg-ca` *(optional)* | `ca.crt` | `database.caSecretName` | Managed Postgres CA bundle for `sslmode=verify-full` |
+
+The chart creates the sessions namespace (`sessions.namespace`) itself. These Secrets are the deployment's own; engineers' Claude credentials and pack secrets are added later in the dashboard.
+
+### Credentials at scale
+
+**Deployment Secrets.** `secrets.mode` takes `existing` (you create the Secrets, as above) or `external-secrets` (the chart default): the chart renders `ExternalSecret` objects against the `SecretStore` in `secrets.secretStore`, so the values can come from any External Secrets Operator backend, such as AWS Secrets Manager, Google Secret Manager or HashiCorp Vault. With `secrets.secretStore.create: true` the chart also creates the store, for Google Secret Manager only. A Secret of org-wide env vars that every vessel gets can be synced the same way and named in `orgEnv.secretName`.
+
+**Model credentials.** There is no shared Claude credential: every vessel runs on its owner's.
+
+| Option | How it is used | Where it is set |
+| --- | --- | --- |
+| Claude subscription token | Mounted as `CLAUDE_CODE_OAUTH_TOKEN` | Each person, **Settings › API keys** |
+| Anthropic API key | Mounted as `ANTHROPIC_API_KEY` | Each person, **Settings › API keys** |
+| OpenRouter key | Claude Code with an `openrouter/` model id, or the OpenCode harness | Each person, or one shared key an admin adds in Settings (a personal key wins) |
+| OpenAI-compatible endpoint (for example self-hosted vLLM) | The OpenCode harness | `modules.openrouter.providers` in Helm (one endpoint for now) |
+
+A person can store several Claude entries and mark one as the default. A deployment that compiles its own gateway can change which entry a new vessel mounts. Amazon Bedrock and Google Vertex AI are not supported: Claude Code needs one of the two variables above, or OpenRouter.
+
+## 4. Write `deploy/values.yaml`
+
+This is the one values file the rest of the guide uses. Every key is in the chart's [`values.yaml`](https://github.com/RapidataAI/poseidon-core/blob/main/helm/poseidon/values.yaml), which documents its default and alternatives.
+
+```yaml
+global:
+  namespace: poseidon
+  createNamespace: false          # Created in step 3
+  imageTag: "<release-tag>"       # Same poseidon-core release as OS_IMAGE in image/Dockerfile
+
+sessions:
+  namespace: poseidon-sessions    # Keeps session Services out of the control-plane namespace
+
+secrets:
+  mode: existing                  # Secrets from step 3 (chart default: external-secrets)
+
+ingress:
+  enabled: true                   # Envoy Gateway + HTTPRoutes + extAuth SecurityPolicies
+  host: poseidon.example.com
+  provider: generic               # gke on Google Kubernetes Engine
+  clusterIssuer: letsencrypt-prod # Public ClusterIssuer for dashboard and session certificates
+
+images:
+  gateway:
+    repository: ghcr.io/rapidataai/poseidon-core-gateway
+  operator:
+    repository: ghcr.io/rapidataai/poseidon-core-operator
+  platform:
+    repository: ghcr.io/rapidataai/poseidon-core-platform
+  modules:
+    repository: ghcr.io/rapidataai/poseidon-core-module-{id} # Claude's harness, the browser, OpenCode
+  vessel:
+    repository: ghcr.io/acme/poseidon-vessel
+    tag: "<git-sha>"              # The SHA CI built in step 2
+  pullSecrets:
+    - name: ghcr-pull-secret      # Drop if the org image is public to the cluster
+
+imagePullSecret:
+  enabled: true                   # Vessel and run pods pull the private org image with it; drop with pullSecrets
+  createSecret: false             # The ghcr-pull-secret from step 3
+
+modules:
+  preset: core                    # Enables dump and transcripts
+  claude:
+    enabled: true                 # No agent harness is enabled by default
+  mcp:
+    enabled: true
+  memory:
+    enabled: true
+  splits:
+    enabled: true
+  write-runs:
+    enabled: true
+
+database:
+  urlSecretName: poseidon-gateway-db-url
+  caSecretName: poseidon-pg-ca    # Optional: mounts ca.crt at /etc/poseidon/pg-ca/ca.crt
+
+gateway:
+  packs:
+    org: acme
+  authz:
+    admins:                       # Everyone else needs a PoseidonRoleBinding to a group or to them
+      - admin@example.com
+  oidc:
+    enabled: true
+    issuerURL: https://auth.example.com
+    clientID: poseidon
+    clientAuth: secret            # none | secret | assertion
+    clientSecretName: poseidon-oidc-client
+    redirectURL: https://poseidon.example.com/auth/callback   # Its host is the only one the session cookie reaches
+    cookieSecretName: poseidon-oidc-cookie
+    groupsClaim: groups
+
+vessel:
+  # Each vessel host gets its own host-only cookie; keep them on the dashboard's domain so it can frame the terminal
+  baseDomain: poseidon.example.com
+  sessionCertIssuer: poseidon-internal-ca  # Internal CA ClusterIssuer; "" disables exposed ports
+  runner:
+    mode: pod                     # Approved write runs execute in dedicated pods (chart default)
+  dind:
+    mode: gvisor                  # Chart default; needs a gvisor RuntimeClass. privileged on a dedicated pool otherwise
+  storage:
+    createStorageClass: false
+    storageClass: gp3             # Your cluster's ReadWriteOnce StorageClass
+  retentionDays: 14
+  nodeSelector:
+    workload: poseidon-vessels    # Keep agent pods on a dedicated node pool
+
+# Optional: with modules.github on (see Connect GitHub) or another VCS provider module
+# vcs:
+#   host: github.com
+#   defaultNamespace: acme
+#   allowedNamespaces: [acme]     # PR target allowlist
+```
+
+### Blob storage *(optional)*
+
+One `storage.bucket` serves `dump/`, `transcripts/`, `packs/`, and `attachments/` by default; override per store under `modules.dump.*`, `modules.transcripts.*`, `gateway.packs.*`, or `storage.attachments.*` for separate buckets.
+
+<Tabs>
+  <TabItem label="AWS S3 (IRSA / Pod Identity)">
+    ```yaml
+    storage:
+      backend: s3
+      bucket: acme-poseidon
+      s3:
+        endpoint: ""                  # Empty uses standard AWS S3 for region
+        region: "us-east-1"
+        forcePathStyle: false
+        credentialsSecret:
+          name: ""                    # Empty uses the pod IAM role (IRSA / Pod Identity)
+    ```
+    EKS Pod Identity works out of the box against `ServiceAccount/poseidon-gateway`. For IRSA, annotate the `poseidon-gateway` ServiceAccount with your role ARN, or use static keys via `storage.s3.credentialsSecret`.
+  </TabItem>
+  <TabItem label="MinIO / R2 / S3-Compatible">
+    ```yaml
+    storage:
+      backend: s3
+      bucket: poseidon-artifacts
+      s3:
+        endpoint: "https://minio.example.com"
+        region: "us-east-1"
+        forcePathStyle: true          # Required for MinIO / Garage
+        credentialsSecret:
+          name: poseidon-s3-creds     # Keys: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+    ```
+  </TabItem>
+  <TabItem label="GCS (GKE)">
+    ```yaml
+    storage:
+      backend: gcs
+      bucket: acme-poseidon
+    ```
+    On GKE, `secrets.mode: external-secrets` and `ingress.provider: gke` are also available (`gke` adds GCE `FrontendConfig`, `BackendConfig`, and NEG annotations on `ingress.external`; dashboard and session routing still use Envoy Gateway).
+  </TabItem>
+  <TabItem label="Local filesystem (single replica)">
+    ```yaml
+    gateway:
+      replicas: 1
+    storage:
+      backend: fs
+      bucket: poseidon
+      fs:
+        existingClaim: poseidon-blobs-pvc     # ReadWriteOnce PVC
+        root: /var/lib/poseidon/blobs
+    ```
+  </TabItem>
+</Tabs>
+
+Render the chart once to catch value errors before installing:
+
+```bash
+helm template poseidon oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon \
+  --version <chart-version> -f deploy/values.yaml > /dev/null
+```
+
+`<chart-version>` is the release tag without its `v` (`v0.1.57` → `0.1.57`). Verify release artifacts first with `gh attestation verify` (see [Security Model](../../reference/security-and-architecture/)).
+
+## 5. Install with Helm or Argo CD
+
+<Tabs>
+  <TabItem label="Helm">
+    ```bash
+    helm upgrade --install poseidon oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon \
+      --version <chart-version> \
+      --namespace poseidon \
+      -f deploy/values.yaml
+    ```
+  </TabItem>
+  <TabItem label="Flux">
+    Point an `OCIRepository` at the chart and a `HelmRelease` at it with `chartRef`. Put your values in a ConfigMap (for example from a kustomize `configMapGenerator` over `deploy/values.yaml`) and read them with `valuesFrom`:
+
+    ```yaml
+    apiVersion: source.toolkit.fluxcd.io/v1
+    kind: OCIRepository
+    metadata: { name: poseidon, namespace: poseidon }
+    spec:
+      interval: 10m
+      url: oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon
+      ref: { tag: <chart-version> }
+      layerSelector:
+        mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+        operation: copy
+    ---
+    apiVersion: helm.toolkit.fluxcd.io/v2
+    kind: HelmRelease
+    metadata: { name: poseidon, namespace: poseidon }
+    spec:
+      interval: 10m
+      chartRef: { kind: OCIRepository, name: poseidon }
+      valuesFrom:
+        - { kind: ConfigMap, name: poseidon-values, valuesKey: values.yaml }
+    ```
+
+    Flux appends the OCI digest to the chart version (`0.1.66+e30b9a1f15ab`); the chart keeps only the `0.1.66` part in its `helm.sh/chart` label, so objects are not relabelled on every push.
+  </TabItem>
+  <TabItem label="Argo CD">
+    Create a multi-source `Application`: source 1 is the chart (`repoURL: ghcr.io/rapidataai/poseidon-core-charts`, `chart: poseidon`, `targetRevision: <chart-version>`, `helm.valueFiles: [$values/deploy/values.yaml]`), source 2 is your deployment repo with `ref: values`. Set the destination namespace to `poseidon`.
+  </TabItem>
+</Tabs>
+
+The gateway runs its PostgreSQL migrations at startup.
+
+## 6. Verify and sign in
+
+<Steps>
+1. Check that `deploy/poseidon-gateway` and `deploy/poseidon-operator` are ready, and read their logs (`kubectl -n poseidon logs deploy/poseidon-gateway`).
+2. Open `https://poseidon.example.com` and sign in through your IdP as an admin listed in `gateway.authz.admins`.
+3. Add your Claude credential under **Settings › API keys**, start a chat, and watch the vessel boot in the sessions namespace.
+</Steps>
+
+### What needs a browser
+
+Poseidon has no API tokens and no CLI login: the dashboard API accepts only the session cookie a browser gets at sign-in. Everything up to here runs from a terminal or your GitOps tool; the rest of setup is in the dashboard.
+
+| Step | Where |
+| --- | --- |
+| Secrets, values, install, upgrades (steps 1–5) | Terminal or GitOps |
+| Admins (`gateway.authz.admins`) | Helm values |
+| Roles for IdP groups and people (`PoseidonRoleBinding`) | Git, applied to the gateway's namespace |
+| What a module marks as editable (an interval, a quota) | **Settings › Modules**, unless Helm sets it |
+| Sign in through your IdP | Browser |
+| Add a Claude credential (**Settings › API keys**); each engineer adds their own | Browser |
+| Start a chat, use its terminal | Browser |
+| Edit the org pack (**Settings › What sessions get**, step 7) | Browser |
+| Org secrets, maintenance mode (**Settings**) | Browser |
+
+## 7. Add your org pack
+
+Poseidon assembles agent instructions at pod boot from layered **packs** (platform → enabled modules → organization → personal), so do **not** bake a `CLAUDE.md` or `AGENTS.md` into the image.
+
+- Open **Settings › What sessions get** to edit your organization pack (`org/<gateway.packs.org>`), stored as versioned revisions in PostgreSQL.
+- `poseidon-init` pins the latest revisions when a vessel starts and installs them for its harness: `.claude/rules/` + `.claude/skills/` for Claude Code, or a generated `AGENTS.md` for OpenCode and other harnesses (never overwriting a cloned repo's own `CLAUDE.md` or `AGENTS.md`).
+- Good first files: `rules/00-org.md` (repo catalog, branch and PR conventions), `skills/<workflow>/SKILL.md` (repeatable procedures), and `mcp/<server>.yaml` (shared internal MCP servers).
+
+See [Packs, Secrets, MCP & Memory](../../concepts/packs-and-context/) for pinning, approval gates, and path-scoped rules.
+
+## 8. Add modules from other repositories *(optional)*
+
+Core's images run core's modules. To add out-of-tree modules (Codex, a chat bot, a dashboard tab), add a `poseidon.yaml` to your deployment repo and let `poseidon-build` produce your own gateway, operator, platform and module images:
+
+```text
+acme/poseidon/
+├── poseidon.yaml                       # core version + each source repo, its version and the module ids to compile in
+└── deploy/
+    ├── poseidon.values.yaml            # generated: image refs, module vessel keys and hooks; never edit
+    ├── poseidon.dashboard-lock.json    # generated: the dashboard's npm lockfile; never edit
+    └── values.yaml                     # yours: modules.<id>.enabled, env, secrets, images.vessel
+```
+
+Run `poseidon-build update` (or let Renovate bump versions), commit `poseidon.yaml`, the values and the dashboard lockfile, and call core's `poseidon-build.yml` workflow from CI. List `poseidon.values.yaml` before `values.yaml` (two `-f` flags, or a second `valuesFrom` entry listed before your own), and drop any hand-written `images.gateway`, `images.operator`, `images.platform` and `images.modules` from `values.yaml`: the generated file owns them. Switch each module on with `modules.<id>.enabled: true` as usual. The full contract is in [Extending Poseidon](../../extend/extending-poseidon/#compile-it-into-your-deployment).
+
+## Project status and upgrade policy
+
+Poseidon is pre-1.0: pin one tag everywhere and read the release notes before each upgrade.
+
+| Question | Answer today |
+| --- | --- |
+| Versioning | Every push to `main` is tagged as the next patch release (`v0.2.x`), or the next minor (`v0.3.0`) when it breaks values or the module API, and released: images, the Helm chart, the `@poseidon/dashboard` package, an SBOM and checksums. There is no separate stable channel. |
+| Breaking changes | Raise the minor version. `helm/poseidon/UPGRADING.md` names each removed values key and its replacement, and defaults that changed. Release notes group merged pull requests by conventional-commit type (Features, Bug Fixes, Refactoring, …) without a breaking-changes section, so read the entries between your tag and the target too. |
+| CRDs | `Vessel` is `poseidon.codes/v1alpha1`. It ships in the chart's `templates/crds/`, so `helm upgrade` applies changes. |
+| Removed Helm keys | The chart's closed values schema rejects any key it does not define, so `helm template` fails on an old key instead of ignoring it. [`helm/poseidon/UPGRADING.md`](https://github.com/RapidataAI/poseidon-core/blob/main/helm/poseidon/UPGRADING.md) names each removed key's replacement. |
+| Database migrations | Forward-only. The gateway applies every pending migration at startup and never runs a down migration. |
+| Rollback | Redeploy the previous tag. A gateway whose database is migrated past its own build starts without migrating, logs a warning and counts `poseidon.db.migrations.ahead`. That lets it boot. It does not mean the older code works with the newer schema. If it does not, restore the snapshot you took before upgrading. A migration that failed halfway (dirty) still stops the boot. |
+| Skipping releases | Migrations run in order, so a jump across several releases applies all of them. A database older than the schema baseline (before v0.1.190) must first upgrade through v0.1.190, with every core module you will want enabled there. Core's own database below its baseline refuses to start; a module stream below its baseline only marks that module failed while the gateway starts. Tables left by modules you no longer run may remain; that is expected. Read each skipped release's notes for ordering steps like the one below. |
+
+## Upgrading
+
+An upgrade is a pull request in your deployment repo, never a git merge:
+
+<Steps>
+1. Snapshot PostgreSQL. Migrations are forward-only, so the snapshot is your rollback. Optionally enable **Settings › Maintenance** first to block non-admin session starts while you take it.
+2. Bump `OS_IMAGE` in `image/Dockerfile` to the new release tag and let CI build the new org image.
+3. Bump `global.imageTag`, `images.vessel.tag` (the new SHA), and the chart version (`--version` or `targetRevision`) together. `gateway`, `operator`, and `platform` share internal contracts and must stay on the same tag. With a `poseidon.yaml`, bump `core.version` there instead of `global.imageTag` (`poseidon-build update`, or Renovate) and pass `-org-image image/Dockerfile` so the build fails while `OS_IMAGE` still names the old release.
+4. If the release changes the `Vessel` CRD, the chart's `templates/crds/` carries it; `helm upgrade` (or an Argo CD sync) applies it with the rest.
+5. Run `helm upgrade` or let Argo CD sync. The gateway runs forward migrations at startup; `/health` reports the applied version and whether a migration is dirty.
+</Steps>
+
+Browser automation (`browser`), Claude's harness (`claude`) and OpenCode (`openrouter`) ship in their own module vessel images. When you first upgrade to a release with module images: set `images.modules.repository` (`ghcr.io/rapidataai/poseidon-core-module-{id}`), rebuild your org image from the matching `poseidon-os`, roll out the operator before the gateway, and hold work (Settings › Maintenance) until every gateway replica runs the new release. Remove `opencode` from a custom platform build's `extra-bin` first; `poseidon-init doctor` rejects the collision.
+
+Running vessels keep their images until they sleep; sleeping vessels move to the new org and platform images, and the current module images, on their next wake. [Customize Your Org Image](../org-image/#how-image-upgrades-reach-running-vessels) covers pinning a vessel to its current image.
+
+## Operating notes
+
+- **Certificate issuers:** `ingress.clusterIssuer` signs the dashboard and session certificates, and the external ingress's unless `ingress.external.clusterIssuer` names another. `vessel.sessionCertIssuer` mints a per-vessel wildcard cert (`*.<vessel>.<baseDomain>`) for exposed ports and **must be an internal CA** `ClusterIssuer`, not Let's Encrypt, or per-session certificates exhaust ACME rate limits. Leave it empty to disable port exposure. Plain `http://` session hosts without any issuer are for a laptop only, under `*.localhost` ([Quickstart](../../start/quickstart/#optional-session-hosts-and-exposed-ports)); the chart refuses them on any other domain.
+- **Envoy Service:** `ingress.envoy.service.type` (`LoadBalancer` by default, or `NodePort` / `ClusterIP`) and `ingress.envoy.service.nodePort` pin how the shared Envoy fleet is reached, for clusters without a load balancer.
+- **Raw TCP exposures:** `ingress.envoy.tcp.enabled: true` lets an agent publish a game server, database or proxy on a plain TCP port. It gets its own Envoy pods and load balancer, one public port per exposure (`firstPort`, `ports`, 64 at most), and a DNS name you point at it (`host`), which must not be the dashboard host or sit under `vessel.baseDomain`. **There is no sign-in on these ports**, so use a private load balancer (`service.annotations`). Your cluster must serve the Gateway API `TCPRoute` kind (standard channel since v1.6); restart the Envoy Gateway controller after adding it, because it looks for the kind only at start. It needs session hosts too (`vessel.baseDomain` and `vessel.sessionCertIssuer`). Turning it off closes every port but keeps the reservations, so turning it on again restores the same addresses.
+- **Cloud-specific fields:** keep `vessel.storage.createStorageClass: false` (or set `vessel.storage.provisioner`), and set `sessions.profileEgress.dnsCIDRs` to your cluster's DNS CIDR if you use non-web restricted profiles.
+- **Retention drives gateway memory:** every retained sleeping vessel holds a session `HTTPRoute`, so `vessel.retentionDays × daily sessions` sets your Envoy Gateway idle memory baseline.
+- **OTLP telemetry:** set `observability.otlp.endpoint` to export gateway, operator, and per-harness metrics and traces (`observability.otlp.captureAgentContent` defaults to `false`).
+
+## Sizing and cost
+
+Every number below is a chart default from [`values.yaml`](https://github.com/RapidataAI/poseidon-core/blob/main/helm/poseidon/values.yaml) or the operator's pod spec; the example is arithmetic on them.
+
+### What each piece requests
+
+| Component | Requests (each) | Limits (each) | Notes |
+| --- | --- | --- | --- |
+| **Gateway** | 1 CPU / 512 MiB | 4 CPU / 2 GiB | 2 replicas by default. CPU grows with the live fleet (open dashboards, the vessel status projector). |
+| **Operator** | 50m CPU / 1 GiB | 1 CPU / 4 GiB | 1 replica, leader-elected. Its cache holds every retained vessel and route, so raise memory as retention grows. |
+| **Envoy proxy** | 250m CPU / 1 GiB | 3 GiB | 2 replicas (`ingress.envoy`). Memory grows with retained vessels ([Operating notes](#operating-notes)). The Envoy Gateway controller itself is yours to size. |
+| **Awake vessel: agent container** | 2 CPU / 4 GiB | 4 CPU / 16 GiB | `vessel.agentCpuRequest` and `vessel.agentMemoryRequest`. |
+| **Awake vessel: Docker sidecar** | 50m CPU / 128 MiB | 2 CPU / 4 GiB | Docker's data sits in an `emptyDir` on the node's disk. |
+| **Vessel disk (PVC)** | 4 GiB | grows online to 50 GiB | Kept while the vessel sleeps, deleted `vessel.retentionDays` (14) after that; at least 14 days while a PR is open. |
+| **PostgreSQL** | your managed instance | | Holds chats, pack revisions, write-run audit logs and sign-in sessions. The bundled database (`postgresql.enabled`) is for the quickstart only. |
+
+An awake vessel therefore requests about **2.05 CPU and 4.1 GiB**, and may burst to 6 CPU and 20 GiB. A vessel goes to sleep after 30 idle minutes by default: its pod is deleted, so a sleeping vessel uses no CPU or memory, only its disk and one session `HTTPRoute`.
+
+The control plane above requests about 2.6 CPU and 4 GiB, before Postgres and the Envoy Gateway controller.
+
+### Idle disk
+
+Sleeping vessels are where storage accumulates:
+
+```text
+retained disk ≈ new vessels per day × retentionDays × PVC size
+```
+
+PVC size is 4 GiB unless sessions grew their disk, up to 50 GiB each. Retention counts calendar days, so the formula is an upper bound for teams that work weekdays.
+
+### Example: a team of 12
+
+Assume 4 awake vessels at peak and one new vessel per engineer per day. On 8 vCPU / 32 GiB nodes (for example AWS `m6i.2xlarge`) with about 7.5 vCPU allocatable, CPU binds first at 3 awake vessels per node:
+
+| | Arithmetic | Result |
+| --- | --- | --- |
+| Vessel pool | ⌈4 / 3⌉ | 2 nodes |
+| Control plane | about 2.6 CPU / 4 GiB of requests | 1 node outside the vessel pool |
+| Retained disk at `retentionDays: 14` | 12 × 14 × 4 GiB | 672 GiB |
+
+At US East on-demand prices (`m6i.2xlarge` $0.384 per hour, `gp3` $0.08 per GB-month, read 2026-12-14), three always-on nodes and the disks come to about $895 a month, before PostgreSQL, the load balancer, blob storage, the EKS fee and model spend. A vessel pool that scales to zero outside working hours costs proportionally less. Lowering `vessel.agentCpuRequest` (the quickstart uses `500m`) packs more vessels per node, at the cost of slower boots on busy nodes.
+
+### Who pays for what
+
+| Cost | Who is billed | What Poseidon shows or limits |
+| --- | --- | --- |
+| Cluster nodes, load balancer, PostgreSQL | Your cloud account | Nothing beyond the chart's requests above |
+| Session disks | Your cloud account | `vessel.retentionDays` and the 50 GiB per-disk cap bound it; no disk report |
+| Blob storage *(optional)* | Your cloud account | Nothing |
+| Personal Claude subscription | Each engineer's own plan | Each subscription token's 5-hour and weekly usage, as Claude Code reports it, on its row in Settings and in a session's Logins. A turn that ends on a usage limit posts a note naming the token that ran out |
+| Anthropic API key (personal or one the org hands out) | The account that owns the key | Token counts are stored per message, and the chat's context drawer reads them; there is no per-person total. With `observability.otlp.endpoint` set, per-turn token counts and the reported cost (`agent.cost_usd`) go to your collector. No cap: set spend limits at the provider |
+| OpenRouter key (personal, or one shared key an admin adds) | The OpenRouter account | Which key a session runs on, in its Logins. No cap in Poseidon: set a credit limit on the key at OpenRouter |
+| Self-hosted OpenAI-compatible endpoint | Your own inference hardware | Nothing; the endpoint's own metrics |
+
+Core has no org-wide cost dashboard, spend caps or per-user budgets; per-turn OTLP telemetry is there to build one on.
+
+### Scaling levers
+
+- **Retention** sets how many vessels and routes the operator and Envoy hold; lower `vessel.retentionDays` or raise their memory.
+- **Gateway replicas** add request capacity; background workers run on one replica at a time.
+- **Boot time** depends on node provisioning, the vessel image pull, and `vessel.platform.mount` (`copy`, the default, copies about 3 GB per boot; `image` mounts it and needs node support). The optional `overprovision` balloon keeps warm, pre-pulled nodes ready, at the cost of `replicas × requests` held idle.
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to check |
+| --- | --- | --- |
+| Helm render fails with a schema error naming an additional property | The values set a key the chart no longer defines | Look the key up in [`helm/poseidon/UPGRADING.md`](https://github.com/RapidataAI/poseidon-core/blob/main/helm/poseidon/UPGRADING.md) and move it to its replacement. |
+| Helm install fails on namespace ownership | `global.createNamespace` is not `false` while the namespace already exists | Set `global.createNamespace: false` as in step 4. |
+| Spawn fails with HTTP `428 missing_credentials` | The chat owner has no Claude credential | Add one in **Settings › API keys**. |
+| PR open fails with HTTP `501 vcs_not_configured` | No VCS provider module is enabled | Enable `modules.github` and set `vcs.*` ([Connect GitHub](../github/)). |
+| Route returns `404 module_disabled` | The module is compiled in but not enabled | Set `modules.<id>.enabled: true` (or `modules.preset: core` for `dump`/`transcripts`). |
+| Pod stuck `Pending` on volume attach | PVC StorageClass does not match the vessel node pool | Check that `vessel.storage.storageClass` is attachable by `vessel.nodeSelector` nodes. |
+| Browser terminal returns `401` / `403` | Envoy Gateway `SecurityPolicy` is not forwarding `X-Poseidon-Pod-Auth` from `/auth/verify/` | Check `ingress.enabled: true` and that the Envoy Gateway controller and CRDs are healthy. |
+| **Restore chat** unavailable on an Expired vessel | `transcripts` disabled or no bucket | Enable `modules.transcripts.enabled: true` and set `storage.bucket` (or `modules.transcripts.bucket`). |

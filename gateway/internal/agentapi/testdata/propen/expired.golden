@@ -1,0 +1,2 @@
+428 application/json
+{"error":"github_not_connected","message":"the session's owner's GitHub connection expired. Connect it in the Poseidon dashboard under Settings → GitHub → Connect GitHub, then retry. Do not open the PR another way."}

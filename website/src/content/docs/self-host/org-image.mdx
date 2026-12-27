@@ -1,0 +1,129 @@
+---
+title: Customize Your Org Image
+description: Why every Poseidon deployment builds a minimal org image FROM poseidon-os, how the mounted platform image fits beside it, how to add toolchains and boot hooks, and how to build it in CI.
+sources:
+  - examples/org/image/Dockerfile
+  - examples/org/image/which.golden
+  - images/platform/Dockerfile
+  - images/which.golden
+  - gateway/modules/openrouter/image/Dockerfile
+  - docs/design/vessel-runtime.md
+  - .github/workflows/ci.yml
+  - helm/poseidon/values.yaml
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+**For anyone changing what runs inside a vessel.** The [team deployment](../kubernetes-helm/#2-build-your-org-image) builds this image in CI; the [local quickstart](../../start/quickstart/) builds the same minimal image on your laptop.
+
+Every Poseidon vessel pod is composed of **container images** mounted side by side:
+
+1. **Your org image (`images.vessel`):** Built `FROM poseidon-os`, carrying Claude Code (and any other proprietary CLIs you use) plus your organization's language toolchains, internal CLI tools, and boot hooks.
+2. **The platform image (`images.platform`):** Released by `poseidon-core` (`poseidon-core-platform`), mounted read-only into every vessel pod at `/opt/poseidon`. It carries `poseidon-init`, `poseidon-runner`, `ttyd`, `rg`, hook scripts, and platform/module packs.
+3. **Module vessel images (`images.modules`):** Pre-built per enabled module (`poseidon-core-module-{id}`) and mounted read-only at `/opt/poseidon-modules/<id>` — for example `poseidon-core-module-claude` (the harness around Claude Code, never the CLI), `poseidon-core-module-openrouter` (the MIT-licensed `opencode` CLI and harness) and `poseidon-core-module-browser` (Playwright MCP and Chromium).
+
+<Aside type="caution" title="No public Poseidon image ships Claude Code">
+  Per Anthropic's distribution terms, no public `poseidon-core` image includes Claude Code. Bare `poseidon-os` cannot run a Claude vessel until you build your own org image from `examples/org/image/Dockerfile`. To run an MIT-licensed coding agent without building an org image, point `images.vessel` at `ghcr.io/rapidataai/poseidon-core-os` and enable `modules.openrouter.enabled: true` with `gateway.defaultHarness: opencode` and `images.modules.repository: ghcr.io/rapidataai/poseidon-core-module-{id}`.
+</Aside>
+
+Of the images the chart configures, this is the only one you build, unless you compile out-of-tree Go or React modules:
+
+| Helm key | Who builds it | What it runs |
+| --- | --- | --- |
+| `images.vessel` | **You** (`image/Dockerfile`) | `FROM poseidon-core-os` + Claude Code + your org's toolchains and boot hooks. |
+| `images.platform` | `poseidon-core` (pre-built) | Mounted read-only at `/opt/poseidon` inside every vessel. |
+| `images.modules` | each module's repository (pre-built) | `repository` with `{id}` for the module id, always on the platform's tag: each enabled module's vessel image, mounted at `/opt/poseidon-modules/<id>`. |
+| `images.gateway` | `poseidon-core` (pre-built) | Control plane and web dashboard. Build your own only for out-of-tree modules. |
+| `images.operator` | `poseidon-core` (pre-built) | Kubernetes `Vessel` reconciler. |
+
+## Start from the minimal org Dockerfile
+
+`poseidon-core` provides the smallest working org image at `examples/org/image/Dockerfile`. It builds `FROM poseidon-os`, downloads a pinned, SHA-256-verified Claude Code binary into `/usr/local/bin/claude`, and switches back to the non-root `agent` user:
+
+```dockerfile
+# Override OS_IMAGE (defaults to poseidon-os:latest in examples/org/image/Dockerfile) to your pinned release tag:
+ARG OS_IMAGE=ghcr.io/rapidataai/poseidon-core-os:<tag>
+FROM ${OS_IMAGE}
+
+USER root
+ARG CLAUDE_CODE_VERSION=2.1.337
+RUN BASE=https://downloads.claude.ai/claude-code-releases \
+    && case "$(dpkg --print-architecture)" in \
+         amd64) CPLAT="linux-x64" ;; \
+         arm64) CPLAT="linux-arm64" ;; \
+         *) echo "unsupported architecture for claude" >&2; exit 1 ;; \
+       esac \
+    && SUM="$(curl -fsSL "$BASE/$CLAUDE_CODE_VERSION/manifest.json" | jq -r ".platforms[\"$CPLAT\"].checksum")" \
+    && curl -fsSL "$BASE/$CLAUDE_CODE_VERSION/$CPLAT/claude" -o /usr/local/bin/claude \
+    && echo "$SUM  /usr/local/bin/claude" | sha256sum -c - \
+    && chmod 0755 /usr/local/bin/claude \
+    && HOME=/tmp/claude-home claude --version \
+    && rm -rf /tmp/claude-home
+
+# Add your organization's toolchains (e.g., .NET, Rust, Java, internal CLIs) below.
+# Never bake secrets into this image — use Poseidon's layered secrets instead.
+
+USER agent
+```
+
+## Adding toolchains and boot hooks
+
+<Steps>
+1. **Install org toolchains in the Dockerfile:** Add the compilers, SDKs, or CLIs your repositories need under `/usr/local/bin` (never under `/opt/poseidon/bin`, which the read-only platform mount shadows at runtime).
+2. **Track commands with `which.golden`:** Keep a `which.golden` file next to your Dockerfile listing the extra commands your org image puts on `PATH`, and run `images/check-which.sh` (from the `poseidon-core` repository) in your image CI so broken base upgrades fail before deploy.
+3. **Add optional boot hooks in `/opt/org/init.d/*.sh`:** Any executable script placed in `/opt/org/init.d/` runs in lexical order at vessel boot, after the private CA bundle is staged and before the agent starts. A script exports environment variables to the session by appending `export` or `unset` lines to `$POSEIDON_ORG_ENV`. Use boot hooks for read-only database connectors, package-registry login helpers, or custom token refreshers—never bake static credentials into the image.
+4. **Install the CLI of any harness you add:** If your deployment adds its own harness, put its CLI and wrapper under `/usr/local/bin/`. The harness's directory (`harness.json`, `boot`, `render-mcp`, …) does not go here: it ships in your module's vessel image or a custom platform build (see [Extending Poseidon](../../extend/extending-poseidon/#3-adding-a-harness-core-does-not-ship)).
+5. **Override a module's environment in `/etc/poseidon/org.env`:** Every shell in a vessel takes its environment in layers, later wins: the image's `ENV`, the platform's `share/platform.env`, then each mounted module's variables and `PATH` (the platform's `bin`, each module's directories in id order, then the image's `PATH`), and last this optional file. It is `KEY=value` lines, sourced by `sh`, so `PATH=/opt/org/bin:$PATH` puts your own tools ahead of a module's. Use it for values every session needs; per-person values belong in secrets.
+6. **Build, push, and pin:** Push your org image to a private container registry accessible to your cluster, configure `images.pullSecrets` if required, and point `images.vessel.repository` and `images.vessel.tag` at it in your Helm values.
+</Steps>
+
+## Build it in CI
+
+`poseidon-starter` ships this workflow; add it yourself if you built your deployment repo by hand. Every push to `main` that touches `image/` builds and pushes the image, tagged with the commit SHA you pin as `images.vessel.tag`. Keep the repository and the registry private: the image contains Claude Code.
+
+```yaml
+# .github/workflows/build-image.yml
+name: Build org vessel image
+on:
+  push:
+    branches: [main]
+    paths: ['image/**', '.github/workflows/build-image.yml']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./image
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/poseidon-vessel:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/poseidon-vessel:latest
+```
+
+Add a step that runs `images/check-which.sh` against `image/which.golden` so a broken base upgrade fails here, not at vessel boot.
+
+## Image size and boot time
+
+Every vessel boot pulls your org image on a node that does not have it yet, so a large image slows the first boot on each new node. Two chart settings change that cost:
+
+- `vessel.platform.mount`: `copy` (the default) has an init container copy the platform tree, about 3 GB, into each pod at boot; `image` mounts it as an image volume instead, which needs node support for image volumes.
+- `overprovision`: off by default. When on, low-priority placeholder pods keep spare nodes up with the vessel image already pulled; a real vessel preempts one and starts on a warm node. The cost is `overprovision.replicas` × its requests, held idle.
+
+## How image upgrades reach running vessels
+
+- **Pin all core images together:** `gateway`, `operator`, and `platform` share internal contracts. Always pin them to the **same release tag** via `global.imageTag`, and rebuild your org image from the matching `poseidon-core-os:<tag>` (the [upgrade procedure](../kubernetes-helm/#upgrading)).
+- **Automatic repin on wake:** Running pods keep their images until they sleep. When a sleeping vessel wakes (`vessel.repinPlatformOnWake: true` by default), the operator moves it to the current org and platform images together, keeping `/data` and pinned packs intact.
+- **Pinning a specific vessel:** Annotate a Vessel with `poseidon.codes/pin-platform: "true"` to keep it on its current platform image across wakes (note: profiled vessels and sandboxed `gvisor` vessels enforce matching platform versions).
+- **Boot verification:** `poseidon-init doctor` runs at boot and fails fast if the org image violates the vessel contract.

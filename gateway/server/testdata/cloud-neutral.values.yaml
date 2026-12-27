@@ -1,0 +1,11 @@
+# Turns on every object secrets.mode and ingress.provider gate; cloud-neutral.golden.yaml is its render at chart defaults.
+secrets:
+  secretStore: {create: true, projectID: p}
+imagePullSecret: {enabled: true, username: bot}
+database: {externalSecret: {enabled: true}}
+ingress: {external: {enabled: true, host: hooks.example}}
+modules:
+  mcp-server: {enabled: true, externalPaths: [/mcp]}
+  mcp: {enabled: true, oauthClients: [{clientID: m, clientSecretName: mcp, clientSecretRemoteKey: mcp}]}
+gateway:
+  oidc: {enabled: true, issuerURL: "https://auth.example.com", cookieSecretName: cookie, cookieSecretRemoteKey: cookie}

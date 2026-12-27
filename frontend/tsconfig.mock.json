@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": { "tsBuildInfoFile": "./node_modules/.tmp/mock.tsbuildinfo", "types": ["node"], "lib": ["ES2023","DOM"], "noEmit": true },
+  "include": ["mock"]
+}

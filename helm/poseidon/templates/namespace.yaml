@@ -1,0 +1,19 @@
+{{- if ne .Values.global.createNamespace false }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+{{- end }}
+{{- $sessions := include "poseidon.sessionsNamespace" . }}
+{{- if ne $sessions (include "poseidon.namespace" .) }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $sessions }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sessions
+{{- end }}

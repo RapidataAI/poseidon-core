@@ -1,0 +1,413 @@
+---
+title: Security Model & Architecture
+description: Poseidon's trust boundaries, what a compromised vessel can reach by default, the production hardening checklist with chart defaults, egress lockdown, the audit trail, and release verification.
+sources:
+  - SECURITY.md
+  - docs/design/identity.md
+  - docs/design/authz.md
+  - docs/design/vessel-runtime.md
+  - docs/design/write-access.md
+  - docs/design/modules.md
+  - docs/design/model-and-credentials.md
+  - docs/design/packs-and-context.md
+  - helm/poseidon/values.yaml
+  - helm/poseidon/values-quickstart.yaml
+  - helm/poseidon/templates/sessions/session-egress-networkpolicy.yaml
+  - helm/poseidon/templates/sessions/web-access-networkpolicy.yaml
+  - helm/poseidon/templates/sessions/profile-egress-networkpolicy.yaml
+  - helm/poseidon/templates/sessions/run-pods.yaml
+  - helm/poseidon/templates/sessions/serviceaccount.yaml
+  - helm/poseidon/templates/sessions/rbac.yaml
+  - helm/poseidon/templates/gateway/deployment.yaml
+  - operator/internal/controller/vessel_pods.go
+  - operator/internal/controller/dind_sidecar.go
+  - pkg/podlayout/security.go
+  - pkg/accessaudit/audit.go
+  - pkg/obs/log.go
+  - gateway/modules/write-runs/runs/service.go
+  - gateway/modules/write-runs/runner/handler.go
+  - gateway/modules/write-runs/migrations/000008_baseline.up.sql
+  - gateway/modules/write-runs/runs/queries_test.go
+  - gateway/internal/agentapi/secrets.go
+  - gateway/internal/agentapi/propen.go
+  - gateway/internal/auth/audit.go
+  - cmd/poseidon-init/audit.go
+  - cmd/poseidon-init/auditproxy.go
+  - .github/workflows/release.yml
+  - .github/workflows/image.yml
+  - renovate.json
+  - .env.example
+  - gateway/modules/github/module.go
+  - gateway/modules/github/personcreds.go
+  - gateway/modules/github/internal/ghinstall/ghinstall.go
+  - gateway/internal/web/secrets.go
+  - gateway/internal/tooluse/tooluse.go
+  - gateway/internal/db/migrations/000150_baseline.up.sql
+---
+
+import FlowPlate from '../../../components/FlowPlate.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+Poseidon assumes the coding agent inside a vessel pod is **capable, has a full shell with tool permissions bypassed, and can be confused or prompt-injected by data it reads**. Security therefore relies on **credential placement, network/pod boundaries, and server-side human approval**—never on asking the model to obey an in-pod prompt rule.
+
+The chart's defaults favour a working first install: open egress, every signed-in person a `member`, images on `latest`. The table below says what that exposes, and the [hardened values profile](#hardened-values-profile) closes each gap that a chart value can close.
+
+## What a compromised vessel can do by default
+
+Assume an attacker controls the agent in a standard (non-profiled) vessel. This is what a plain `helm install` of the chart gives them, and what you turn on to narrow it. The session NetworkPolicies only take effect on a CNI that enforces `NetworkPolicy`.
+
+| Surface | Chart default | What you must turn on |
+| --- | --- | --- |
+| **Egress** | `poseidon-session-egress` allows `0.0.0.0/0` and `::/0`, and every namespace except the release and session namespaces. Inside those two it reaches only the gateway's port, the trace collector and what `extraEgress` or a module adds. The internet, the Kubernetes API, node IPs and every in-cluster address outside those two namespaces stay reachable: other apps' pods and Services, databases and dashboards included. The cloud metadata server does not (`blockMetadataServer`). | An egress allowlist ([example below](#example-lock-vessel-egress-to-the-model-provider-and-git-host)). List your node, Service and (on Calico) pod CIDRs in `sessions.networkPolicy.egressExceptCIDRs`; pods in other namespaces stay reachable through the namespace rule whatever it lists, so keep sensitive in-cluster services behind their own auth or a CNI-level deny. |
+| **Ingress** | `poseidon-session-web-access` admits only the gateway and the Envoy session proxy, so one vessel cannot reach another vessel's ports. | Nothing; add peers with `sessions.networkPolicy.ingressFrom` only if you need them. |
+| **Secrets in the pod** | The owner's model credential (Claude OAuth token or Anthropic API key) as an env var: the full credential, not scoped down by Poseidon. The org Secret (`POSEIDON_ORG_ENV_SECRET`) via `envFrom`. The owner's layered secrets (user over org) in memory-backed `/run/poseidon/env`. The per-vessel gateway bearer token. A one-hour GitHub App installation token (default permissions: contents and issues write; metadata, pull requests, actions, checks, statuses and packages read), narrowed to repos the owner can reach. | Put only read-only or narrowly scoped keys in org and user secrets. Protect branches on your code host: the token can push to any branch protection does not guard. |
+| **Not in the pod** | Write-run credentials, OAuth and MCP refresh tokens, the GitHub App private key, the person's GitHub OAuth grant. | — |
+| **Kubernetes API** | No ServiceAccount token: `poseidon-agent` has `automountServiceAccountToken: false` unless `vesselRBAC.kubectlReadOnly` is on. | Leave `vesselRBAC.kubectlReadOnly: false`. When on, it grants cluster-wide read (no Secrets, pod logs, exec or port-forward) on pods, ConfigMaps, Services and workloads in every namespace, the gateway's included: any literal env value in a pod spec and any ConfigMap is readable. |
+| **Node** | `vessel.dind.mode: gvisor`: the whole pod runs under the `gvisor` RuntimeClass, so root in the `docker:dind` sidecar is root of the sandbox kernel. The agent container runs as UID 1000 with all capabilities dropped and no privilege escalation, but it can drive `dockerd` through `DOCKER_HOST`, so treat it as root inside the sandbox. `values-quickstart.yaml` switches to `privileged`. | A `gvisor` RuntimeClass on the cluster. Under `privileged`, root in the sidecar is root on the node, which also sidesteps pod NetworkPolicy: use a dedicated, tainted node pool (`vessel.nodeSelector` / `vessel.tolerations`) with no sensitive node identity. |
+| **Cloud IAM / IMDS** | `sessions.networkPolicy.blockMetadataServer: true`: cuts `169.254.169.254`, `169.254.169.252`, `fd00:ec2::254` and `fd20:ce::254`, keeping DNS on `169.254.169.254:53`, so the pod gets no node or workload identity from the metadata server. | Nothing. Set it false only if vessels need workload identity; they then get whatever identity it hands out (the node's, or the one bound to `poseidon-agent`). |
+| **Gateway API as the owner** | With its bearer token the vessel can read the owner's secrets (`GET /agent/secrets`), open draft PRs as the owner in `vcs.allowedNamespaces`, and propose write runs. | Nothing executes a write run until the owner or an admin approves the exact bytes ([write runs](../../concepts/write-runs/)). |
+| **The file dump** | With the `dump` module on, the vessel's bearer token reads every non-public dump object at its URL (`/dump/<handle>/<path>`), whoever uploaded it, as any signed-in person can. Ownership scopes only writes. | Keep secrets out of the dump; treat a dump URL as readable by everyone who can sign in. |
+| **What leaves the cluster** | Anything the agent can read, to any host it can reach. Prompts and code go to the model provider; agent telemetry goes to `observability.otlp.endpoint` if set (content capture off by default). | An egress allowlist; keep `observability.otlp.captureAgentContent: false`. |
+| **Write-run pods** | `poseidon-run-pods` lets run pods reach only the gateway, cluster DNS and the trace collector; no ServiceAccount token; a `ValidatingAdmissionPolicy` limits what the gateway may create (Kubernetes 1.30+). | Add only the targets runs write to in `vessel.runner.pod.egress`. |
+
+Vessels that modules spawn for untrusted input are narrower ([restricted profiles](#3-restricted-profiles-for-untrusted-input)).
+
+## Trust boundaries
+
+<FlowPlate
+  title="Where credentials live"
+  fork
+  steps={[
+    ['gate', 'Gateway', 'Checks permissions and holds write secrets, OAuth refresh tokens and GitHub grants.'],
+    ['ship', 'Vessel agent', 'Per-vessel bearer token, the owner\'s secrets in /run/poseidon/env and a one-hour GitHub installation token.'],
+    ['lock', 'Write-run runner', 'A service account token verified by TokenReview. Only per-run environment variables, no credentials at rest.'],
+  ]}
+  paths={[
+    ['Browser', 'Gateway', 'The browser sends an OIDC session cookie.'],
+    ['Gateway', 'Vessel', 'The gateway creates the Vessel CR that the operator reconciles into a pod.'],
+    ['Browser', 'Terminal or editor', 'The proxy strips cookies and checks a gateway-signed Pod-Auth HMAC before forwarding to ttyd or code-server.'],
+  ]}
+/>
+
+| Boundary | Enforcement mechanism |
+| --- | --- |
+| **Browser ↔ Gateway** | OIDC authorization code + PKCE, SHA-256-hashed session cookie in PostgreSQL, periodic IdP refresh revalidation, fail-closed platform roles (`viewer` < `member` < `admin`, plus `none` default). |
+| **Gateway ↔ Vessel** | Per-vessel bearer token minted on creation and revoked on deletion. Vessel cannot reach write-run claim endpoints or impersonate another vessel's chats or lineage. |
+| **Browser ↔ Terminal / Editor** | The terminal (`ttyd`) and web editor (`code-server`) bind loopback-only inside the pod behind an authenticating proxy that rejects every request without a fresh, gateway-signed HMAC bound to that vessel. |
+| **Gateway ↔ Vessel subdomains** | The dashboard session cookie is `__Host-Http-` and host-only, so no vessel host receives it and no page script can set it. Each SSO vessel host gets its own host-only cookie through a 30-second, single-use ticket minted after the vessel access check; `/auth/verify` strips Poseidon's cookies before forwarding. `sso: false` ports receive no Poseidon cookie. |
+| **Agent ↔ Secrets** | Layered secrets load fresh into memory-backed `/run/poseidon/env` (never persisted to the PVC). Long-lived GitHub OAuth grants, MCP OAuth refresh tokens, and write-run secrets stay on the gateway. |
+| **Agent ↔ Write Runs** | Runner claim endpoints accept only a pod-bound projected Kubernetes ServiceAccount token (`audience: poseidon-runner`, 10-min TTL) verified via `TokenReview`; approval binds to `sha256(script || args || canonical accessGrants)`. |
+| **Modules ↔ Kubernetes Secrets** | Module Kubernetes clients are guarded to reject Secret reads and writes outside the module's own namespaces (`Forbidden`); per-person secrets go through `Host.Vault()`. |
+
+## Production hardening checklist
+
+The **Chart default** column says what a plain `helm install` already enforces. Verify every row before exposing Poseidon to your engineering team:
+
+| Area | Required setting / control | Chart default | Why it matters |
+| --- | --- | --- | --- |
+| **Authentication** | `gateway.oidc.enabled: true` | Off. The chart refuses `ingress.enabled` unless OIDC or `gateway.localAuth` is on, and the gateway refuses to start with neither unless `POSEIDON_AUTH_DISABLED=true`, which lets everyone who reaches it in as an admin. | Never expose an unauthenticated dashboard. |
+| **Authorization** | `PoseidonRoleBinding`s for the IdP groups or people who may use Poseidon, and `gateway.authz.admins` | No role: a person no binding names and Helm does not list sees the no-access page. | A binding is the only grant, so who holds what is in git. |
+| **Image pinning** | `global.imageTag` set to a release tag | The chart's `appVersion`: the release tag for a published chart, `latest` from a checkout. | Gateway, operator and vessel images share unversioned contracts; mixed versions fail. |
+| **Cookie isolation** | Keep other services' cookies off the parent domains of `vessel.baseDomain` | Poseidon's own cookies are host-only. | A cookie another service sets on a parent domain still reaches `sso: false` ports. Keep `vessel.baseDomain` on the dashboard's registrable domain: the dashboard frames the terminal. |
+| **Namespace isolation** | Set `sessions.namespace` (e.g., `poseidon-sessions`) | Empty (sessions share the release namespace). The chart refuses `ingress.enabled` with write runs on unless it is set to a separate namespace. | Separates vessel pods from control-plane pods and Secrets. |
+| **Session NetworkPolicies** | A CNI that enforces `NetworkPolicy` | Rendered (ingress limited to gateway and Envoy; egress open to the internet). | Without an enforcing CNI none of the policies apply. |
+| **Cloud IMDS** | `sessions.networkPolicy.blockMetadataServer: true` | `true` | Keeps vessels from cloud instance credentials. |
+| **Pod CIDR on Calico** | List the pod CIDR in `sessions.networkPolicy.egressExceptCIDRs` | Empty (Cilium needs none). | On a CNI whose `ipBlock` matches pod IPs, the open egress rule otherwise reaches pods in the closed namespaces. |
+| **Egress allowlist** | Your own policy ([example](#example-lock-vessel-egress-to-the-model-provider-and-git-host)) | Not built in for standard vessels; built in for profiled vessels without web. | Limits what a prompt-injected agent can exfiltrate. |
+| **Node isolation** | Dedicated `vessel.nodeSelector` / `vessel.tolerations` pool | Empty (no constraint). | Keeps agent pods off control-plane and production-workload nodes. |
+| **DinD isolation** | `vessel.dind.mode: gvisor` with a `gvisor` RuntimeClass | `gvisor` (`values-quickstart.yaml` sets `privileged`). | Privileged DinD is root on the node. |
+| **Vessel kubectl** | `vesselRBAC.kubectlReadOnly: false` | `false` | No Kubernetes token in vessel pods. |
+| **Write-run isolation** | `vessel.runner.mode: pod` | `pod`, with restricted run-pod egress and the admission policy on (`modules.write-runs` itself is off by default). | Approved runs execute outside the agent pod. |
+| **Postgres TLS** | `database.caSecretName` + `sslmode=verify-full` | Empty: at most `sslmode=require` (encrypted, server not authenticated). | Authenticates external Postgres (RDS/Cloud SQL). |
+| **Agent content in telemetry** | `observability.otlp.captureAgentContent: false` | `false` | Prompts and tool output stay out of your collector. |
+| **Pack governance** | Review `gateway.packs.approvalPaths` | `["mcp/", "profiles/"]` | Add `rules/` and `skills/` if you want human approval on all agent-authored personal pack edits. |
+
+## Hardened values profile
+
+One values file for every checklist row that is a chart value. Replace every `example` value with your own.
+
+```yaml
+# hardened.yaml
+global:
+  imageTag: v0.1.0                  # pin to the release you install, never latest
+
+sessions:
+  namespace: poseidon-sessions      # vessel pods away from the gateway and its Secrets
+  networkPolicy:
+    blockMetadataServer: true       # leave false only if vessels need workload identity
+    # Cut the chart's open internet rule; extraEgress then allows what vessels need.
+    egressExceptCIDRs: ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
+    extraEgress:
+      - to:
+          - ipBlock: {cidr: 160.79.104.0/23}   # api.anthropic.com (the chart's profiled-vessel default)
+        ports:
+          - {protocol: TCP, port: 443}
+
+ingress:
+  enabled: true
+
+gateway:
+  oidc:
+    enabled: true
+    issuerURL: https://auth.example.com
+    clientID: poseidon
+    redirectURL: https://poseidon.example.com/auth/callback
+    cookieSecretName: poseidon-oidc-cookie
+    groupsClaim: groups
+  authz:
+    admins: [admin@example.com]     # the way back in; everyone else needs a PoseidonRoleBinding
+  packs:
+    approvalPaths: ["mcp/", "profiles/", "rules/", "skills/"]
+
+database:
+  caSecretName: poseidon-gateway-db-ca   # mounts ca.crt so DATABASE_URL can use sslmode=verify-full
+
+observability:
+  otlp:
+    captureAgentContent: false
+
+vessel:
+  dind:
+    mode: gvisor                    # needs a gvisor RuntimeClass on the cluster
+  runner:
+    mode: pod
+    pod:
+      admissionPolicy:
+        enabled: true               # Kubernetes 1.30+; rendered once modules.write-runs is on
+  nodeSelector:
+    example.com/workload: poseidon-vessel
+  tolerations:
+    - {key: example.com/workload, operator: Equal, value: poseidon-vessel, effect: NoSchedule}
+
+vesselRBAC:
+  kubectlReadOnly: false
+```
+
+The chart also requires a few deployment values; a real install also sets `images.*.repository` to your registry:
+
+```yaml
+# base.yaml
+gateway:
+  packs:
+    org: example
+ingress:
+  host: poseidon.example.com
+```
+
+```bash
+helm template poseidon helm/poseidon -f base.yaml -f hardened.yaml
+```
+
+Some rows need work outside the chart:
+
+| Row | Cluster or provider work |
+| --- | --- |
+| NetworkPolicies, egress allowlist | A CNI that enforces `NetworkPolicy`. On Calico, also add your pod CIDR to `egressExceptCIDRs`. For an allowlist by hostname (your git host, package registries), an FQDN-capable CNI such as Cilium ([example](#example-lock-vessel-egress-to-the-model-provider-and-git-host)). |
+| `vessel.dind.mode: gvisor` | A `gvisor` RuntimeClass (GKE Sandbox node pool, or `runsc` installed on nodes). |
+| Node pool | A tainted node pool matching your `nodeSelector` and `tolerations`. |
+| `sslmode=verify-full` | The `DATABASE_URL` in your `database.urlSecretName` Secret must say `sslmode=verify-full`, and the CA Secret must exist. |
+| OIDC | The `poseidon-oidc-cookie` Secret and an IdP client that sends the `groups` claim. |
+| GitHub token scope | Branch protection or rulesets on your repos; optionally narrower App permissions ([below](#narrowing-the-github-token)). |
+
+## Credential blast radius
+
+Suppose an attacker who controls a vessel copies the owner's model credential and the vessel's GitHub installation token out of the pod. No gateway-side model proxy exists: the harness calls the model provider directly with the credential in its environment (or OpenRouter, with an OpenRouter key in the environment).
+
+| | Model credential (Claude OAuth token or Anthropic API key) | GitHub App installation token |
+| --- | --- | --- |
+| **What it can do** | Everything that credential can do at the provider, on the owner's subscription or bill. Poseidon does not scope it. | Push to any branch protection does not guard and write issues, in the repos the owner can reach in the App's installations; read pull requests, actions, checks, statuses and packages. It cannot approve or merge through branch protection. |
+| **How long it lives** | Until the owner revokes it at the provider. Poseidon does not shorten it. | One hour (GitHub's installation-token lifetime). Poseidon revokes every token a vessel holds when the vessel sleeps, fails, is deleted or changes owner. |
+| **How to revoke** | Revoke the token or key at the provider (Claude account or Anthropic Console). Removing it in **Settings › API keys** stops new sessions from mounting it, but a running vessel keeps it in its environment until its pod restarts. | Stop or delete the vessel, or have the owner disconnect GitHub in **Settings** (revokes the tokens of all their vessels). Suspending or uninstalling the GitHub App cuts every token at once. |
+| **What shows use** | Nothing in Poseidon sees use outside the vessel; check the provider's usage. `secrets.delivered` does not cover it: it is mounted from the owner's Secret, not served by `/agent/secrets`. | The gateway logs `github token: mint` / `github token: renew` with owner, installation, permissions and expiry. Actions taken with the token appear in GitHub's own audit log under the App. |
+
+### Narrowing the GitHub token
+
+The `github` module reads three settings, passed through `modules.github.env`:
+
+| Env var | Default | Effect |
+| --- | --- | --- |
+| `POSEIDON_GITHUB_APP_PERMISSIONS` | The set above | JSON object of permission to `read`/`write`; replaces the default set. A token never gets more than the installation granted the App. |
+| `POSEIDON_GITHUB_APP_REPO_SCOPE` | `user` | `user` narrows each token to the repos the owner can reach; `installation` gives the whole installation. |
+| `POSEIDON_GITHUB_APP_ALLOW_ORG_FALLBACK` | Off under `user` | Whether a person with no installation of their own gets the org's. |
+
+```yaml
+modules:
+  github:
+    enabled: true
+    env:
+      - name: POSEIDON_GITHUB_APP_PERMISSIONS
+        value: '{"contents":"write","metadata":"read","pull_requests":"read","checks":"read","statuses":"read"}'
+```
+
+On GitHub itself, install the App on selected repositories only and protect the branches agents must not push to. Pull requests are opened by the gateway as the person, so the token needs no pull-request write.
+
+## Network, IMDS, and Docker-in-Docker isolation
+
+### 1. The NetworkPolicies the chart ships
+
+The chart renders these in every session namespace:
+
+| Policy | Selects | Effect |
+| --- | --- | --- |
+| `poseidon-session-web-access` | All session pods | Ingress only from the gateway, the Envoy session proxy and `sessions.networkPolicy.ingressFrom`. |
+| `poseidon-session-egress` | Standard vessels | Egress to the internet and other namespaces; into the release and session namespaces only the gateway port, DNS resolvers in `profileEgress.dnsCIDRs` and the trace collector. `egressExceptCIDRs` and `blockMetadataServer` carve exceptions; `extraEgress` adds rules. |
+| `poseidon-session-egress-web` | Profiled vessels with web | Same as above. |
+| `poseidon-profile-egress` | Profiled vessels without web | Only the gateway, kube-dns, the trace collector and `sessions.profileEgress.cidrs` on 443. |
+| `poseidon-run-pods` | Write-run pods | Only the gateway, kube-dns, the trace collector and `vessel.runner.pod.egress`. |
+
+NetworkPolicies add up: a second policy can only allow more, never take away from `poseidon-session-egress`. To narrow vessel egress, first cut the open rule down with `egressExceptCIDRs`, then allow what vessels need. `egressExceptCIDRs` narrows only the rule's IP blocks; its namespace selector keeps every namespace outside the release and session namespaces reachable.
+
+### Example: lock vessel egress to the model provider and git host
+
+<Aside type="caution" title="Add what your vessels call">
+  A real vessel also needs your package registries, container registry, and any API its tools call. Try the policy on a throwaway session before rolling it out.
+</Aside>
+
+Step 1, in your Helm values: exclude all of IPv4 and IPv6 from the chart's open rule. Cluster DNS and namespaces outside the release and session namespaces stay reachable through the rule's namespace selector.
+
+```yaml
+sessions:
+  networkPolicy:
+    blockMetadataServer: true
+    egressExceptCIDRs: ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]
+```
+
+Step 2: allow the hosts vessels need. Plain `NetworkPolicy` matches IPs only. For a provider that publishes a fixed range, an `ipBlock` in `sessions.networkPolicy.extraEgress` works; the chart's own default for profiled vessels is `160.79.104.0/23` (Anthropic's published range for `api.anthropic.com`):
+
+```yaml
+sessions:
+  networkPolicy:
+    extraEgress:
+      - to:
+          - ipBlock: {cidr: 160.79.104.0/23}
+        ports:
+          - {protocol: TCP, port: 443}
+```
+
+Git hosts behind CDNs change IPs, so an allowlist by name needs a CNI with FQDN policy. With Cilium, for example:
+
+```yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vessel-egress-allowlist
+  namespace: poseidon-sessions
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-session
+  egress:
+    # Cilium learns FQDN-to-IP mappings from DNS answers it proxies.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns: [{matchPattern: "*"}]
+    - toFQDNs:
+        - matchName: api.anthropic.com
+        - matchName: github.com
+        - matchName: api.github.com
+        - matchPattern: "*.githubusercontent.com"
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+```
+
+### 2. Docker-in-Docker (gVisor default vs. privileged) and Run Pods
+
+Every non-profiled vessel attaches a `docker:dind` sidecar (default image pinned by digest), and approved write runs execute in **standalone pods** (`vessel.runner.mode: pod`, `poseidon-run` ServiceAccount) rather than a co-located sidecar.
+
+- **Sandboxed DinD (`vessel.dind.mode: gvisor`, chart default):** Runs the entire vessel pod under `runtimeClassName: gvisor` (GKE Sandbox or a `runsc` `RuntimeClass` on self-managed clusters) so `dockerd` is root only inside the sandbox kernel, not on the node. Trade-offs: gVisor syscall overhead, no per-container `--memory` enforcement inside DinD, and no nested `kind`.
+- **Privileged DinD (`vessel.dind.mode: privileged`, opt-in, used by `values-quickstart.yaml`):** Works on clusters without a `gvisor` `RuntimeClass` (kind, minikube). **Root in a privileged DinD container is root on the hosting Kubernetes node**, so isolate privileged vessels on dedicated, ephemeral node pools (`vessel.nodeSelector` / `vessel.tolerations`) with no sensitive node IAM roles.
+
+### 3. Restricted profiles for untrusted input
+
+Modules that process external or untrusted input spawn vessels under a restricted profile: no Docker-in-Docker, no org Secret, no Kubernetes token, no memory sync, only allowlisted secrets/MCP/skills, and restricted `/agent` routes. For profiles without web access, the chart's `poseidon-profile-egress` NetworkPolicy further restricts outbound traffic to the gateway, cluster DNS (`sessions.profileEgress.dnsCIDRs`), the OTLP collector, and `sessions.profileEgress.cidrs` on port 443 (requires a CNI that enforces `NetworkPolicy`).
+
+## Control-plane Kubernetes RBAC summary
+
+- **Gateway ServiceAccount** (in `global.namespace`): reads/writes user credential Secrets in `global.namespace`, creates/patches `Vessel` CRs in `sessions.namespace`, and (when `vessel.runner.mode: pod` is enabled) creates/deletes `poseidon-run` pods in `sessions.namespace`. With write runs on, a `ValidatingAdmissionPolicy` (Kubernetes 1.30+, `vessel.runner.pod.admissionPolicy.enabled: true` by default) refuses any pod the gateway creates there unless it uses the `poseidon-run` ServiceAccount, mounts no token, Secret env or arbitrary Secret volume, and runs non-root and unprivileged.
+- **Operator ServiceAccount** (in `global.namespace`): reconciles `Vessel` CRs and manages pods, PVCs, Services, and Ingresses in `sessions.namespace`.
+- **Vessel ServiceAccount** (`poseidon-agent` in `sessions.namespace`): no token mounted by default; holds no Secret read permissions and cannot create pods or mint `poseidon-runner` tokens.
+
+## Audit trail
+
+Poseidon writes its audit events as structured log lines tagged `"logger":"poseidon.audit"`. They carry identifiers only, never script bodies or secret values.
+
+| Event | Emitted by | Key fields |
+| --- | --- | --- |
+| `access.start` | Gateway, when a person opens a vessel's terminal or editor | `access_id`, `user`, `vessel`, `src_ip`, `channel` (`ttyd` or `vscode`) |
+| `access.end` | The audit proxy inside the vessel pod | `access_id`, `duration_ms`, `bytes_in`, `bytes_out` |
+| `run.proposed`, `run.approved`, `run.rejected`, `run.started`, `run.finished`, `run.expired`, `run.withdrawn` | Gateway, on every write-run transition | `run_id`, `status`, `vessel`, `author`, `approver`, `actor`, `approval_hash`, `capabilities`, `exit_code` |
+| `secrets.delivered` | Gateway, when a vessel boots or refreshes its secrets, and when a runner claims a run | `vessel`, `owner`, `secret_names` (names only), `run_id` for runs |
+
+An approval, as it appears on the gateway's stdout:
+
+```json
+{"time":"2026-01-15T10:15:02.123Z","severity":"INFO","message":"write run approved","service":"poseidon-gateway","logger":"poseidon.audit","event":"run.approved","run_id":42,"status":"approved","vessel":"<vessel name>","author":"<user id>","approval_hash":"<sha256>","capabilities":"k8s:rollout","approver":"<user id>","actor":"alice@example.com"}
+```
+
+Other security-relevant actions log as ordinary info lines, not tagged audit events: an admin opening another person's session (`access: admin opened another person's …`), secret changes in **Settings** (`secrets: updated`, names only), GitHub token mints and renewals (`github token: mint`), and PRs the gateway opens (`pr-open: opened PR`).
+
+- **Shipping to a SIEM:** the lines are JSON on stdout (gateway, operator) and, when `observability.otlp.endpoint` is set, OTLP log records. Any log pipeline works; filter on `logger = poseidon.audit`. A module can also subscribe to write-run transitions ([extending Poseidon](../../extend/extending-poseidon/)).
+- **Write-run records in PostgreSQL:** each run (script, args, hash, approver, outcome) is a row in `write_runs.agent_runs`, and its events and output in `write_runs.agent_run_events`. The gateway never rewrites approved bytes or event rows, but the database does not stop a role with write access from changing them. For tamper evidence, ship the log lines to storage the gateway cannot write.
+- **Retention:** Poseidon deletes no write-run rows; they outlive the vessel. Log-line retention is whatever your log pipeline keeps.
+- **Trust in `access.end`:** it comes from inside the vessel pod, which the agent shares. `access.start` comes from the gateway.
+
+### What is not audited
+
+- **Commands inside a vessel.** What a person types in the terminal is not recorded; `access.start`/`access.end` give only who, when, how long and how many bytes. The chat's tool-call list ("What I did") is a digest a hook inside the pod sends: truncated, skippable by a compromised agent, and deleted with its chat. Treat it as a convenience, not evidence.
+- **Network traffic from vessels.** Poseidon logs no egress; use your CNI's flow logs.
+- **Use of the model credential**, inside or outside the vessel, beyond the usage the agent reports.
+- **Role changes synced from IdP groups** at sign-in; rely on your IdP's audit log.
+- **Kubernetes API reads** by vessels with `vesselRBAC.kubectlReadOnly` on; those are in your cluster's audit log, if enabled.
+- **Prompts and model responses**, unless `observability.otlp.captureAgentContent` is on.
+
+## Residual risks stated plainly
+
+- **Write-run self-approval:** The session owner can approve their own write-run proposal, and no Helm switch requires a second person. A gateway module can enforce it ([four-eyes recipe](../../concepts/write-runs/#four-eyes-approval)).
+- **Mutable workspace inputs:** Write-run hash-pinning covers the script and arguments, not mutable files on `/data` that the script reads.
+- **Model credential in the pod:** No setting keeps the owner's Claude token or API key out of the agent container's environment; an egress allowlist only limits where a stolen copy can be sent ([credential blast radius](#credential-blast-radius)).
+- **Open egress by default:** vessels reach the internet and every in-cluster address outside the release and session namespaces; see [what a compromised vessel can do](#what-a-compromised-vessel-can-do-by-default).
+- **A broad group binding admits everyone in it:** binding a group your IdP gives every employee to `member` lets each of them spawn vessels; bind narrower groups where that matters.
+- **The dump is readable org-wide:** any signed-in person, and any vessel, can read every non-public dump file whose URL it has.
+- **Upstream MCP `readOnlyHint`:** Auto-forwarding read-only OAuth MCP calls trusts the upstream MCP server's `readOnlyHint: true` annotation—vet third-party MCP servers and restrict exposed tools with `tools.allow`.
+- **Key rotation:** Rotating `OIDC_COOKIE_SECRET` invalidates in-flight OIDC login handshakes; active dashboard sessions are stored in PostgreSQL and continue normally.
+- **Telemetry and transcript sensitivity:** Tool output inside transcripts (`transcripts` module) and agent telemetry (`observability.otlp.captureAgentContent`, off by default) can contain sensitive output. Restrict blob bucket access strictly to the gateway's service account and leave `captureAgentContent: false` unless your collector scrubs secrets.
+- **No independent audit:** No third-party security audit or penetration test of Poseidon has been published.
+
+## Verifying release artifacts
+
+Each public `poseidon-core` release publishes these artifacts. Attestations are GitHub build-provenance attestations, signed through Sigstore, and are only produced when the repository is public.
+
+| Artifact | Provenance attestation | SBOM |
+| --- | --- | --- |
+| Images `poseidon-core-{os,platform,gateway,operator,module-browser,module-claude,module-openrouter}` | Yes, pushed to the registry | BuildKit SBOM attached to each image |
+| Helm chart (OCI and `.tgz` on the release) | Yes | In the release's source SBOM |
+| `poseidon-core-<version>.spdx.json` | — | SPDX SBOM of the source tree (Syft) |
+| `SHA256SUMS` | — | Checksums of the chart tarball and the SBOM |
+| npm dashboard package | No | No |
+
+The write-run runner and `poseidon-init` ship inside the `platform` image, so they are covered by its attestation. Your own vessel image (`FROM poseidon-os`) and any out-of-tree module images are yours to sign. An image unchanged since the previous release is re-tagged rather than rebuilt, so its provenance names the commit it was built from.
+
+```bash
+# Verify a released container image (repeat for each image name above)
+gh attestation verify "oci://ghcr.io/rapidataai/poseidon-core-gateway:<tag>" \
+  --repo RapidataAI/poseidon-core
+
+# Verify a downloaded Helm chart tarball from GitHub Releases
+gh attestation verify "poseidon-<version>.tgz" \
+  --repo RapidataAI/poseidon-core
+```
+
+Base images in the Dockerfiles (`debian:bookworm-slim`, `golang`, `node`, `gcr.io/distroless/static`) are pinned by tag, not digest, and Renovate proposes updates. The default `docker:dind` image the operator runs is pinned by digest.
+
+## Reporting a security vulnerability
+
+<Aside type="danger">
+  Do **not** open a public GitHub issue for security vulnerabilities.
+</Aside>
+
+Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/RapidataAI/poseidon-core/security/advisories/new). Security fixes ship on the latest `v0.2.x` release tag from `main`. See [SECURITY.md](https://github.com/RapidataAI/poseidon-core/blob/main/SECURITY.md) for full details.

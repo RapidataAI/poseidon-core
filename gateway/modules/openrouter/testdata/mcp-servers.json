@@ -1,0 +1,94 @@
+[
+  {
+    "id": "example-mail",
+    "type": "http",
+    "url": "https://gw.example/agent/mcp/example-mail",
+    "headers": {
+      "Authorization": "Bearer ${POSEIDON_AUTH_TOKEN}",
+      "X-Poseidon-Session": "${POSEIDON_SESSION_KEY:-}",
+      "X-Poseidon-Vessel": "${POSEIDON_VESSEL_NAME}"
+    }
+  },
+  {
+    "id": "slack",
+    "type": "http",
+    "url": "https://gw.example/agent/mcp/slack",
+    "headers": {
+      "Authorization": "Bearer ${POSEIDON_AUTH_TOKEN}",
+      "X-Poseidon-Session": "${POSEIDON_SESSION_KEY:-}",
+      "X-Poseidon-Vessel": "${POSEIDON_VESSEL_NAME}"
+    }
+  },
+  {
+    "id": "sentry",
+    "command": "npx",
+    "args": [
+      "-y",
+      "@sentry/mcp-server"
+    ],
+    "env": {
+      "LEVEL": "debug",
+      "SENTRY_ACCESS_TOKEN": "${SENTRY_ACCESS_TOKEN}"
+    }
+  },
+  {
+    "id": "acme-docs",
+    "type": "http",
+    "url": "https://mcp.acme-docs.example/mcp",
+    "headers": {
+      "Authorization": "Bearer ${ACME_DOCS_API_KEY}"
+    },
+    "requires": [
+      "ACME_DOCS_API_KEY"
+    ]
+  },
+  {
+    "id": "playwright",
+    "command": "playwright-mcp",
+    "args": [
+      "--headless",
+      "--isolated",
+      "--no-sandbox",
+      "--executable-path",
+      "/chrome",
+      "--config",
+      "/rec/playwright-mcp-config.json"
+    ],
+    "env": {
+      "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright"
+    },
+    "optOut": "POSEIDON_DISABLE_BROWSER_MCP"
+  },
+  {
+    "id": "plain",
+    "type": "http",
+    "url": "https://plain.example/mcp?a=\u003cb\u003e\u0026c",
+    "headers": {
+      "X-Env": "${PLAIN_ENV:-}",
+      "X-Team": "core"
+    }
+  },
+  {
+    "id": "legacy",
+    "type": "sse",
+    "url": "https://sse.example/mcp",
+    "headers": {
+      "X-Key": "${LEGACY_KEY}"
+    }
+  },
+  {
+    "id": "gdrive",
+    "type": "http",
+    "url": "https://gw.example/agent/mcp/gdrive",
+    "headers": {
+      "Authorization": "Bearer ${POSEIDON_AUTH_TOKEN}",
+      "X-Poseidon-Session": "${POSEIDON_SESSION_KEY:-}",
+      "X-Poseidon-Vessel": "${POSEIDON_VESSEL_NAME}"
+    }
+  },
+  {
+    "id": "Example",
+    "type": "http",
+    "url": "https://mcp.example.com/mcp"
+  }
+]

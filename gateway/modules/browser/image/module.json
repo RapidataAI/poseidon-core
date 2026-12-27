@@ -1,0 +1,7 @@
+{
+  "apiVersion": 2,
+  "id": "browser",
+  "mcp": ["mcp/playwright.yaml"],
+  "hooks": "hooks/settings.json",
+  "packs": "packs"
+}

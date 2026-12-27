@@ -1,0 +1,455 @@
+name: Poseidon build
+
+# A deployment's build from its poseidon.yaml (docs/design/modules.md#building-a-deployment), in jobs that keep the
+# sources' code away from every credential: fetch holds a git read token, build none, refresh a token that commits
+# to the pull request, publish the push credentials; fetch and publish take the builder from core's release.
+on:
+  workflow_call:
+    inputs:
+      file:
+        description: The build file, relative to the caller's repository root.
+        type: string
+        default: poseidon.yaml
+      values:
+        description: The deployment's own values file; build refuses an enabled module it does not compile in.
+        type: string
+        default: ""
+      org-image:
+        description: The org image's Dockerfile; build refuses one whose poseidon-os base is another core release.
+        type: string
+        default: ""
+      refresh:
+        description: >-
+          On a pull request with stale generated values or dashboard lockfile, commit the regenerated files to its
+          branch (as a bump needs); the stale head's run still fails, so only the refreshed head goes green. Needs
+          app-id and app-private-key, or the refresh_token secret.
+        type: boolean
+        default: false
+      publish:
+        description: Push the images. A pull request from a branch agents can push to should publish only behind an approved environment.
+        type: boolean
+        default: false
+      prebuilt:
+        description: >-
+          Publish what an earlier call of this workflow built in the same run, skipping fetch and build: a caller whose
+          publish waits for other jobs builds beside them.
+        type: boolean
+        default: false
+      environment:
+        description: The environment publish runs in. Give it required reviewers, or admit only protected release tags.
+        type: string
+        default: poseidon-publish
+      tag:
+        description: The release tag, a git tag on the checked-out commit; publish pushes under it when poseidon.yaml has tag release.
+        type: string
+        default: ""
+      gcp-registry:
+        description: >-
+          A Google Artifact Registry host (e.g. europe-west4-docker.pkg.dev) publish logs in to with Workload Identity
+          Federation; poseidon.yaml's registry and mirrors must sit on it or on ghcr.io.
+        type: string
+        default: ""
+      gcp-workload-identity-provider:
+        description: The Workload Identity provider publish authenticates through, with gcp-registry.
+        type: string
+        default: ""
+      gcp-service-account:
+        description: The service account publish impersonates, with gcp-registry.
+        type: string
+        default: ""
+      app-id:
+        description: A GitHub App whose installation tokens fetch, refresh and publish mint for themselves, instead of git_token.
+        type: string
+        default: ""
+      runs-on:
+        description: >-
+          The runner the build and publish jobs take, the two that hold every image: a deployment with many module
+          images passes a larger one than the default.
+        type: string
+        default: ubuntu-24.04
+      build-timeout:
+        description: Minutes the build job, and the publish job, may take.
+        type: number
+        default: 45
+    secrets:
+      app-private-key:
+        description: The private key of app-id.
+        required: false
+      git_token:
+        description: Reads private source repositories (and core, if private) when no app-id is given; without either every clone is anonymous.
+        required: false
+      core_pull_token:
+        description: Optional token that reads core's images when they sit in a private registry.
+        required: false
+      push_token:
+        description: Pushes to the build's registry outside GCP mode; defaults to the caller's GITHUB_TOKEN.
+        required: false
+      refresh_token:
+        description: Pushes the refresh to the pull request's branch when no app-id is given; a GitHub App or PAT token, so CI runs again.
+        required: false
+    outputs:
+      images:
+        description: The JSON list of every image publish reconciled at the tag in the registry, the gateway last.
+        value: ${{ jobs.publish.outputs.images }}
+
+permissions:
+  contents: read
+
+env:
+  CORE_GIT: https://github.com/RapidataAI/poseidon-core
+
+jobs:
+  fetch:
+    if: ${{ !inputs.prebuilt }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The same commit build checks out: a refreshing run fetches the pins of the pull request's head.
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.refresh && github.event.pull_request.head.sha || '' }}
+      # With an app, each job that reads a private repository mints its own read-only token.
+      - id: token
+        if: inputs.app-id != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+      - name: Clone core at the release poseidon.yaml names, for the builder
+        env:
+          TOKEN: ${{ steps.token.outputs.token || secrets.git_token }}
+          FILE: ${{ inputs.file }}
+        run: |
+          core=$(yq -r '.core.version' "$FILE")
+          [[ $core =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$FILE names no core release"; exit 1; }
+          auth=()
+          [ -z "$TOKEN" ] || auth=(-c "http.https://github.com/.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)")
+          git "${auth[@]}" clone -q --depth 1 --branch "$core" "$CORE_GIT" "$RUNNER_TEMP/core"
+          want=$(yq -r '.core.commit' "$FILE")
+          got=$(git -C "$RUNNER_TEMP/core" rev-parse HEAD)
+          [ "$got" = "$want" ] || { echo "::error::core $core is $got, but $FILE pins core.commit $want"; exit 1; }
+      - id: builder
+        name: Take the builder from core's release
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || secrets.git_token || github.token }}
+          FILE: ${{ inputs.file }}
+        run: &download-builder |
+          # A release before the asset, or a runner that is not linux/amd64, builds it from the clone instead.
+          [ "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64 ] || exit 0
+          gh release download "$(yq -r '.core.version' "$FILE")" --repo "${CORE_GIT#https://github.com/}" \
+            --pattern poseidon-build-linux-amd64 --output "$RUNNER_TEMP/poseidon-build" || exit 0
+          chmod +x "$RUNNER_TEMP/poseidon-build"
+          echo "prebuilt=true" >> "$GITHUB_OUTPUT"
+      - if: steps.builder.outputs.prebuilt != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ runner.temp }}/core/cmd/poseidon-build/go.mod
+          cache: false
+      - if: steps.builder.outputs.prebuilt != 'true'
+        run: go build -C "$RUNNER_TEMP/core/cmd/poseidon-build" -o "$RUNNER_TEMP/poseidon-build" .
+      - name: Fetch core and every source at the pinned commits
+        env:
+          POSEIDON_BUILD_GIT_TOKEN: ${{ steps.token.outputs.token || secrets.git_token }}
+          FILE: ${{ inputs.file }}
+        run: |
+          "$RUNNER_TEMP/poseidon-build" fetch -f "$FILE" -work "$RUNNER_TEMP/work"
+          mkdir "$RUNNER_TEMP/work/builder"
+          cp "$RUNNER_TEMP/poseidon-build" "$RUNNER_TEMP/work/builder/"
+          tar -C "$RUNNER_TEMP/work" -czf "$RUNNER_TEMP/src.tgz" src builder
+      - uses: actions/upload-artifact@v7
+        with:
+          name: poseidon-build-src
+          path: ${{ runner.temp }}/src.tgz
+          retention-days: 1
+
+  build:
+    needs: fetch
+    runs-on: ${{ inputs.runs-on || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ inputs.build-timeout }}
+    outputs:
+      stale: ${{ steps.build.outputs.stale }}
+    steps:
+      # A refreshing run builds the pull request's head, the tree refresh commits onto.
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.refresh && github.event.pull_request.head.sha || '' }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: poseidon-build-src
+          path: ${{ runner.temp }}
+      - run: |
+          mkdir -p "$RUNNER_TEMP/work"
+          tar -C "$RUNNER_TEMP/work" -xzf "$RUNNER_TEMP/src.tgz"
+          rm "$RUNNER_TEMP/src.tgz"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ runner.temp }}/work/src/core/cmd/poseidon-build/go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - uses: docker/setup-buildx-action@v3
+      - id: build
+        name: Build every image, with no credential on the runner
+        env:
+          FILE: ${{ inputs.file }}
+          VALUES: ${{ inputs.values }}
+          ORG_IMAGE: ${{ inputs.org-image }}
+          # Only a pull request run that refreshes and publishes nothing may stop on stale files; any other fails.
+          REFRESH: ${{ inputs.refresh && !inputs.publish && github.event_name == 'pull_request' }}
+        run: |
+          want=$(yq -r '.core.commit' "$FILE")
+          got=$(git -C "$RUNNER_TEMP/work/src/core" rev-parse HEAD)
+          [ "$got" = "$want" ] || { echo "::error::the fetched core is $got, but $FILE pins core.commit $want"; exit 1; }
+          mv "$RUNNER_TEMP/work/builder/poseidon-build" "$RUNNER_TEMP/poseidon-build"
+          flags=()
+          [ -z "$VALUES" ] || flags+=(-values "$VALUES")
+          [ -z "$ORG_IMAGE" ] || flags+=(-org-image "$ORG_IMAGE")
+          [ "$REFRESH" != true ] || flags+=(-write-values)
+          "$RUNNER_TEMP/poseidon-build" build -f "$FILE" -work "$RUNNER_TEMP/work" "${flags[@]}"
+          [ ! -e "$RUNNER_TEMP/work/out/stale" ] || echo "stale=true" >> "$GITHUB_OUTPUT"
+          # One copy on disk at a time: tar drops each file of out/ once it is in the archive.
+          tar -C "$RUNNER_TEMP/work" -czf "$RUNNER_TEMP/out.tgz" --remove-files out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: poseidon-build-out
+          path: ${{ runner.temp }}/out.tgz
+          retention-days: 1
+
+  # A bump's values and lockfile are rewritten by a job that runs no source code: it checks the values build wrote
+  # against the sources and resolves the lockfile itself, without install scripts.
+  refresh:
+    needs: build
+    if: inputs.refresh && needs.build.outputs.stale == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The commit this run built, not the branch tip: a newer push gets its own run, and this one then fails to commit.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          token: ${{ inputs.app-id == '' && secrets.refresh_token || github.token }}
+          persist-credentials: ${{ inputs.app-id == '' }}
+      # With an app, each job that reads a private repository mints its own read-only token.
+      - id: token
+        if: inputs.app-id != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+      - id: commit-token
+        if: inputs.app-id != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Clone core at the release poseidon.yaml names, for the builder
+        env:
+          TOKEN: ${{ steps.token.outputs.token || secrets.git_token }}
+          FILE: ${{ inputs.file }}
+        run: |
+          core=$(yq -r '.core.version' "$FILE")
+          [[ $core =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$FILE names no core release"; exit 1; }
+          auth=()
+          [ -z "$TOKEN" ] || auth=(-c "http.https://github.com/.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)")
+          git "${auth[@]}" clone -q --depth 1 --branch "$core" "$CORE_GIT" "$RUNNER_TEMP/core"
+          want=$(yq -r '.core.commit' "$FILE")
+          got=$(git -C "$RUNNER_TEMP/core" rev-parse HEAD)
+          [ "$got" = "$want" ] || { echo "::error::core $core is $got, but $FILE pins core.commit $want"; exit 1; }
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ runner.temp }}/core/cmd/poseidon-build/go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v8
+        with:
+          name: poseidon-build-src
+          path: ${{ runner.temp }}/src
+      - uses: actions/download-artifact@v8
+        with:
+          name: poseidon-build-out
+          path: ${{ runner.temp }}/out
+      # The sources come only from fetch's artifact; from build's (which ran their code) only the candidate values.
+      - name: Adopt the values and resolve the lockfile
+        env:
+          FILE: ${{ inputs.file }}
+        run: |
+          go build -C "$RUNNER_TEMP/core/cmd/poseidon-build" -o "$RUNNER_TEMP/poseidon-build" .
+          mkdir -p "$RUNNER_TEMP/work/out" "$RUNNER_TEMP/built"
+          tar -C "$RUNNER_TEMP/work" -xzf "$RUNNER_TEMP/src/src.tgz" src
+          tar -C "$RUNNER_TEMP/built" -xzf "$RUNNER_TEMP/out/out.tgz" out/poseidon.values.yaml
+          cp "$RUNNER_TEMP/built/out/poseidon.values.yaml" "$RUNNER_TEMP/work/out/poseidon.values.yaml"
+          rm "$RUNNER_TEMP/src/src.tgz" "$RUNNER_TEMP/out/out.tgz"
+          # The lockfile first: a hashed tag covers it, and adopt-values checks the tag build's values name.
+          "$RUNNER_TEMP/poseidon-build" lock -f "$FILE" -work "$RUNNER_TEMP/work"
+          "$RUNNER_TEMP/poseidon-build" adopt-values -f "$FILE" -work "$RUNNER_TEMP/work"
+      # Through the API, so the commit is verified as the app's; with refresh_token it is pushed as before.
+      - name: Commit them to the pull request
+        env:
+          FILE: ${{ inputs.file }}
+          GH_TOKEN: ${{ steps.commit-token.outputs.token }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          values=$(dirname "$FILE")/$(yq -r '.values' "$FILE")
+          lock=$(dirname "$values")/poseidon.dashboard-lock.json
+          files=()
+          for f in "$values" "$lock"; do
+            f=${f#./}
+            git diff --quiet -- "$f" 2>/dev/null && git ls-files --error-unmatch "$f" >/dev/null 2>&1 || files+=("$f")
+          done
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::build found this head stale, but the regenerated files match it: rerun the run"; exit 1
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            git config user.name "poseidon-build"
+            git config user.email "poseidon-build@users.noreply.github.com"
+            git add -- "${files[@]}"
+            git commit -qm "chore(deps): regenerate Poseidon values"
+            git push -q origin "HEAD:${BRANCH}"
+          else
+            # A lockfile is far past the argument limit, so the additions go through files, never the command line.
+            for f in "${files[@]}"; do jq -n --arg p "$f" --rawfile c "$f" '{path: $p, contents: ($c | @base64)}'; done \
+              | jq -s . > "$RUNNER_TEMP/additions.json"
+            jq -n --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg head "$(git rev-parse HEAD)" \
+              --slurpfile additions "$RUNNER_TEMP/additions.json" '{
+                query: "mutation($in: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $in) { commit { oid } } }",
+                variables: {in: {branch: {repositoryNameWithOwner: $repo, branchName: $branch}, expectedHeadOid: $head,
+                  message: {headline: "chore(deps): regenerate Poseidon values"}, fileChanges: {additions: $additions[0]}}}
+              }' > "$RUNNER_TEMP/commit.json"
+            gh api graphql --input "$RUNNER_TEMP/commit.json" >/dev/null
+          fi
+          # This head is stale whatever was pushed: it stays red, so only the refreshed head can go green and merge.
+          echo "::error::this head carries stale values or lockfile; the refreshed commit is pushed and runs its own checks"
+          exit 1
+
+  publish:
+    needs: build
+    if: >-
+      ${{ !cancelled() && inputs.publish &&
+      (inputs.prebuilt || (needs.build.result == 'success' && needs.build.outputs.stale != 'true')) }}
+    runs-on: ${{ inputs.runs-on || 'ubuntu-24.04' }}
+    # A release's first, cold publish copies or pushes every image; a rerun keeps what already landed.
+    timeout-minutes: ${{ inputs.build-timeout }}
+    environment: ${{ inputs.environment }}
+    # Only this job holds OIDC: the callee's top level stays contents: read, so build never gets an identity token.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      images: ${{ steps.publish.outputs.images }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # With an app, each job that reads a private repository mints its own read-only token.
+      - id: token
+        if: inputs.app-id != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+      # The builder comes from core's release or source, never from an artifact the build job could have replaced.
+      - name: Clone core at the release poseidon.yaml names, for the builder
+        env:
+          TOKEN: ${{ steps.token.outputs.token || secrets.git_token }}
+          FILE: ${{ inputs.file }}
+        run: |
+          core=$(yq -r '.core.version' "$FILE")
+          [[ $core =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::$FILE names no core release"; exit 1; }
+          auth=()
+          [ -z "$TOKEN" ] || auth=(-c "http.https://github.com/.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)")
+          git "${auth[@]}" clone -q --depth 1 --branch "$core" "$CORE_GIT" "$RUNNER_TEMP/core"
+          want=$(yq -r '.core.commit' "$FILE")
+          got=$(git -C "$RUNNER_TEMP/core" rev-parse HEAD)
+          [ "$got" = "$want" ] || { echo "::error::core $core is $got, but $FILE pins core.commit $want"; exit 1; }
+      - id: builder
+        name: Take the builder from core's release
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token || secrets.git_token || github.token }}
+          FILE: ${{ inputs.file }}
+        run: *download-builder
+      - if: steps.builder.outputs.prebuilt != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ runner.temp }}/core/cmd/poseidon-build/go.mod
+          cache: false
+      - if: steps.builder.outputs.prebuilt != 'true'
+        run: go build -C "$RUNNER_TEMP/core/cmd/poseidon-build" -o "$RUNNER_TEMP/poseidon-build" .
+      - uses: actions/download-artifact@v8
+        with:
+          name: poseidon-build-out
+          path: ${{ runner.temp }}
+      - id: hosts
+        name: Refuse a destination no login covers
+        env:
+          FILE: ${{ inputs.file }}
+          GCP: ${{ inputs.gcp-registry }}
+          HAS_PUSH_TOKEN: ${{ secrets.push_token != '' }}
+        run: |
+          # Every destination needs a login before the first push: gcp-registry, ghcr.io, or (without GCP) the
+          # registry push_token covers. A mirror anywhere else would fail after the registry already took the images.
+          primary=$(yq -r '.registry' "$FILE")
+          ghcr=false
+          for r in $(yq -r '[.registry] + (.mirrors // []) | .[]' "$FILE"); do
+            host=${r%%/*}
+            if [ "$host" = ghcr.io ]; then ghcr=true; continue; fi
+            if [ -n "$GCP" ] && [ "$host" = "$GCP" ]; then continue; fi
+            if [ -z "$GCP" ] && [ "$r" = "$primary" ] && [ "$HAS_PUSH_TOKEN" = true ]; then continue; fi
+            echo "::error::$r is on $host, which no login of this workflow covers"; exit 1
+          done
+          echo "ghcr=$ghcr" >> "$GITHUB_OUTPUT"
+      - id: gcp
+        if: inputs.gcp-registry != ''
+        uses: google-github-actions/auth@v3
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ inputs.gcp-workload-identity-provider }}
+          service_account: ${{ inputs.gcp-service-account }}
+      - if: inputs.gcp-registry != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ inputs.gcp-registry }}
+          username: oauth2accesstoken
+          password: ${{ steps.gcp.outputs.access_token }}
+      - if: steps.hosts.outputs.ghcr == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: publish
+        name: Push every image build made, gateway last, and copy each to the mirrors
+        env:
+          POSEIDON_BUILD_PUSH_USER: ${{ github.actor }}
+          POSEIDON_BUILD_PUSH_TOKEN: ${{ inputs.gcp-registry == '' && (secrets.push_token || github.token) || '' }}
+          POSEIDON_BUILD_PULL_USER: ${{ github.actor }}
+          POSEIDON_BUILD_PULL_TOKEN: ${{ secrets.core_pull_token }}
+          FILE: ${{ inputs.file }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/work"
+          tar -C "$RUNNER_TEMP/work" -xzf "$RUNNER_TEMP/out.tgz"
+          rm "$RUNNER_TEMP/out.tgz"
+          flags=()
+          [ -z "$TAG" ] || flags+=(-tag "$TAG")
+          "$RUNNER_TEMP/poseidon-build" publish -f "$FILE" -work "$RUNNER_TEMP/work" -images-out "$RUNNER_TEMP/images.json" "${flags[@]}"
+          echo "images=$(jq -c . "$RUNNER_TEMP/images.json")" >> "$GITHUB_OUTPUT"
+      # The same list for a workflow that runs after this one, such as one moving a :latest tag.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: poseidon-build-images
+          path: ${{ runner.temp }}/images.json
+          retention-days: 1

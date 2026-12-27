@@ -1,0 +1,816 @@
+global:
+  namespace: poseidon
+  # Set false when Helm (--create-namespace) or another tool owns the release Namespace.
+  createNamespace: true
+  # Cluster DNS domain (kubelet --cluster-domain). Default "cluster.local".
+  # Override on clusters configured with a custom domain (e.g. "cluster.example").
+  clusterDomain: cluster.local
+  # One tag for every Poseidon image: they share unversioned contracts, so mixed versions fail inside
+  # vessel pods. Empty uses the chart's appVersion, which a released chart sets to its release tag.
+  imageTag: ""
+  # Set by poseidon-build's release-tag mode, which re-versions this chart at every release tag: the gateway's
+  # image tag must then equal the chart's appVersion, so a chart never renders another release's image pins.
+  requireChartTag: false
+  # Extra labels stamped on every Poseidon pod (gateway, operator, Envoy, run pods, etc.).
+  podLabels: {}
+
+# Where session objects live. Empty `namespace` keeps them in the release
+# namespace beside the gateway. Setting it moves NEW Vessels, module workloads,
+# their pods/Services/Gateways/HTTPRoutes/PVCs there, and renders the
+# ServiceAccounts, RBAC, SecretStore, credential ExternalSecrets, wildcard TLS
+# Certificate and Envoy Gateway policies they need in it.
+sessions:
+  namespace: ""
+  # Session pods admit connections only from the gateway and Envoy; unprofiled ones reach the release and session
+  # namespaces only on the gateway and the trace collector (templates/sessions/*-networkpolicy.yaml).
+  networkPolicy:
+    # Extra NetworkPolicyPeers admitted to session pods, e.g. an ingress controller of your own.
+    ingressFrom: []
+    # Never reachable from session pods. List the pod CIDR, both halves on dual-stack, on a CNI whose ipBlock also
+    # matches pods (Calico); Cilium (GKE Dataplane V2) needs none.
+    egressExceptCIDRs: []
+    # Cuts the cloud metadata server (169.254.169.254, GKE's 169.254.169.252, IPv6 fd00:ec2::254 and
+    # fd20:ce::254), so vessels get no node or workload identity from it; false where they need GKE Workload Identity.
+    blockMetadataServer: true
+    # Enabled modules append modules.<id>.sessionExtraEgress to these rules for unprofiled and web-enabled sessions.
+    # Neither list grants access to restricted profiles.
+    extraEgress: []
+  # Where a profiled vessel without web may connect besides the gateway.
+  profileEgress:
+    # Extra DNS resolver CIDRs beyond kube-system kube-dns (e.g. GKE NodeLocal DNSCache + Cloud DNS:
+    # ["169.254.20.10/32", "169.254.169.254/32"]). Empty allows kube-dns only.
+    dnsCIDRs: []
+    # On 443: the model API profiled vessels call (default: api.anthropic.com, Anthropic's published range).
+    cidrs: ["160.79.104.0/23"]
+    # The pods behind observability.otlp.endpoint, where vessels export agent traces; empty admits none.
+    # e.g. {namespace: observability, podLabels: {app.kubernetes.io/name: otel-collector}, port: 4317}
+    otlpCollector: {}
+
+# Shared-vessel sandbox policy (docs/design/shared-vessel-policy.md): un-overridable org ceiling
+# and default enablement when a vessel is shared beyond its owner. Null/omitted maps use built-in
+# defaults (ceiling: org-repo-pr, write-runs, splits, message, mcp:*, module:*; defaults: org-repo-pr,
+# write-runs, splits); set an empty map `{}` to disable all capabilities at that layer.
+sharedPolicy:
+  ceiling: null
+  defaults: null
+
+images:
+  # Per-image `tag` overrides global.imageTag when set. Leave empty outside
+  # of deliberate single-image testing — mixed versions are unsupported.
+  # Each repository defaults to the bare name a local build tags; prefix your registry.
+  # The image vessels run: an org image FROM poseidon-os with Claude Code and org toolchains (examples/org/image).
+  # Bare poseidon-os has no Claude Code; OpenCode ships in the openrouter module image (images.modules).
+  # `platform` is mounted at /opt/poseidon.
+  vessel:
+    repository: poseidon-os
+    tag: ""
+  platform:
+    repository: poseidon-platform
+    tag: ""
+  # Each enabled module's vessel image, mounted at /opt/poseidon-modules/<id>: "{id}" names the module,
+  # and the tag is always the platform's, so a module image never runs beside another release's platform.
+  modules:
+    repository: poseidon-module-{id}
+  gateway:
+    repository: poseidon-gateway
+    tag: ""
+  operator:
+    repository: poseidon-operator
+    tag: ""
+  pullSecrets: []
+  # - name: regcred
+
+# Cross-cutting observability settings, applied to every Go binary (gateway,
+# operator, and the write-run sidecar the operator stamps onto vessel pods) as
+# POSEIDON_LOG_LEVEL.
+observability:
+  # debug | info | warn | error. Keep production on info: debug adds the reconciler's per-vessel chatter.
+  logLevel: info
+  # environment stamps deployment.environment on every OTLP resource, so a
+  # staging deploy never pollutes production dashboards.
+  environment: production
+  otlp:
+    # OTLP/gRPC collector the gateway and operator push logs, metrics and traces to. Push is fire-and-forget: a
+    # collector outage drops batches and never blocks a request. Empty (the default) disables
+    # the exporter entirely — the kill switch.
+    # Agent harnesses export telemetry here, routed on poseidon.harness (docs/design/agent-tracing.md).
+    endpoint: ""
+    # Opt-in capture of prompts, assistant responses, tool arguments/output, and free-form error text.
+    # Default false omits content; a harness may export no telemetry logs at all while false.
+    captureAgentContent: false
+    # OTLP/HTTP endpoint the DASHBOARD'S BROWSER posts spans to: a collector's public route, as the
+    # full /v1/traces URL (no browser reaches the gRPC endpoint above). The gateway hands it to the
+    # SPA with the document. Empty (the default) ships no browser spans — the kill switch.
+    browserEndpoint: ""
+  metrics:
+    # Meter provider on/off. Off means a no-op meter: instruments exist but
+    # record nothing and allocate nothing.
+    enabled: true
+    # How often accumulated metric state is pushed to the collector — the
+    # worst-case staleness of a Grafana panel, NOT a sampling period: every
+    # event is recorded at full precision the moment it happens. A duration (60s, 1m, 500ms) or bare
+    # milliseconds; the chart hands the SDK milliseconds.
+    interval: 60s
+  traces:
+    # Tracer provider on/off. Off means a no-op tracer: the instrumentation
+    # still runs but records nothing and allocates nothing. Spans are exported
+    # from a bounded queue on a background goroutine, so a collector outage
+    # drops spans and never slows a request or a reconcile.
+    enabled: true
+  logs:
+    # OTLP log export from the gateway and operator (needs otlp.endpoint).
+    enabled: true
+    # Also write JSON to stdout. false makes OTLP the only sink while export is on; panics and
+    # runtime crashes still reach stderr, and with no export stdout is always written.
+    console: true
+
+# Provider-neutral VCS settings shared by gateway and operator.
+vcs:
+  # Explicit VCS host for short repo refs and vessel git config (e.g. github.com, gitlab.example.com).
+  host: ""
+  # Optional default namespace for expanding bare repo names in poseidon-init (never grants PR authz).
+  defaultNamespace: ""
+  # Optional extra namespaces /agent/pr/open may target (empty = session owner's connected login only).
+  allowedNamespaces: []
+  # Commit author in vessels; empty leaves git author unset unless a VCS provider supplies one.
+  gitAuthor:
+    name: ""
+    email: ""
+
+# Blob storage shared by gateway stores (modules.dump, modules.transcripts, gateway.packs, storage.attachments).
+# Any store without its own bucket inherits storage.bucket; docs/design/blob-storage.md
+storage:
+  # gcs (the pod's Workload Identity or Application Default Credentials), s3 (storage.s3 below) or fs
+  # (storage.fs below). Required once a store has a bucket, unless that store names its own backend.
+  backend: ""
+  # Default bucket name (no gs:// or s3:// prefix). Empty disables stores that set no bucket of their own.
+  bucket: ""
+  # Chat attachments (pasted and dropped files). With no bucket here or above, uploads are refused.
+  # Unset keys inherit: backend storage.backend, bucket storage.bucket, prefix attachments/ ("" = bucket root).
+  attachments: {}
+  # The S3-compatible store (AWS, R2, Backblaze, MinIO, Garage) behind any backend: s3.
+  # Needs neither versioning nor conditional writes, so any number of gateway replicas share it.
+  s3:
+    # Endpoint URL; its scheme picks TLS. Empty: AWS for the region.
+    endpoint: ""
+    region: ""
+    # true: the bucket goes in the path, not the host name (MinIO, Garage).
+    forcePathStyle: false
+    # A Secret holding the access key. Empty name: the AWS environment, then the node's IAM role.
+    credentialsSecret:
+      name: ""
+      accessKeyIDKey: AWS_ACCESS_KEY_ID
+      secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
+    # A Secret holding a PEM CA, for an endpoint behind an internal CA. Empty name: system roots only.
+    caSecret:
+      name: ""
+      key: ca.crt
+  # fs: one directory per bucket under root, on existingClaim (ReadWriteOnce is enough). One gateway
+  # replica, replaced rather than surged on upgrade.
+  fs:
+    existingClaim: ""
+    root: /var/lib/poseidon/blobs
+
+# Feature modules compiled into the gateway (docs/design/modules.md), one key per module id: enabled,
+# and env/envFrom for the gateway container while it runs. An unset enabled is off unless the preset names it.
+modules:
+  # Optional lists include volumes, volumeMounts, operator.env, operator.envFrom, vessel.env and connectors.
+  # Core reads enabled, env, envFrom, externalExactPaths and externalPaths (prefixes on ingress.external.host routed to the
+  # gateway); other keys belong to the chart that ships it.
+  # init: {command, env, envFrom, resources} runs <id>-init on the gateway image before the gateway, with the module's
+  # env and envFrom too; init.env and init.envFrom reach that container alone.
+  # "core" runs transcripts and dump; an explicit enabled on a module wins over it.
+  preset: ""
+  # Every module id this deployment's images compile in: core's here, rewritten by poseidon-build's generated values.
+  # A modules.<id> it does not list fails the render, so a typo or a module no image has never deploys silently.
+  compiled: [browser, claude, dump, github, mcp, memory, openrouter, splits, threads, transcripts, write-runs]
+  # Module id → the ids it requires, for each module that requires any; poseidon-build adds the other sources'. Enabling
+  # one while a module it requires is off fails the render.
+  requires:
+    memory: [claude]
+  # Harness modules are off by default: enable the claude module, or another harness module
+  # and set gateway.defaultHarness.
+  claude:
+    enabled: false
+    # Its harness ships in its own vessel image (images.modules); Claude Code itself stays in the org image. Set by the
+    # chart that ships the module, never per deployment.
+    vesselImage: true
+  # Browser automation (Playwright MCP, Chromium, verification recordings) in its own vessel image.
+  browser:
+    enabled: false
+    # The module ships a vessel image (images.modules) serving these ports: set by the chart that ships the module,
+    # never per deployment; the operator repins a vessel's modules and their exposures with its platform.
+    vesselImage: true
+    vesselExposures:
+      - {name: recording, port: 8930, sso: false}
+  # File dump: per-person uploads served at /dump/ (or publicURL).
+  dump:
+    # Optional bucket override (no gs:// prefix); empty inherits storage.bucket.
+    bucket: ""
+    # Key prefix inside the bucket ("" writes at the bucket root).
+    prefix: "dump/"
+    # Optional backend override (gcs, s3, fs); empty inherits storage.backend.
+    backend: ""
+    # Optional dedicated serving subdomain (e.g. https://dump.{vessel.baseDomain}).
+    # Empty serves path-style at {gatewayPublicURL}/dump/{handle}/{path}.
+    publicURL: ""
+    # Expiring public image links (https://<ingress.external.host>/dump/_share): host must be
+    # ingress.external.host and path /dump/_share. Empty = no public links.
+    publicLinkURL: ""
+  # GitHub VCS provider: PR open, workload git tokens, Connect GitHub, webhook. Settings go in env/envFrom,
+  # which reach the gateway only; website self-host/github lists them.
+  github:
+    enabled: false
+  mcp:
+    enabled: false
+    # The org's own OAuth clients for `auth: oauth` MCP servers whose authorization
+    # server has no dynamic registration (Slack, Google). Each person's grant stays
+    # their own; the client is shared. A client is used only toward the token
+    # endpoint at tokenOrigin, so a pack file cannot send its secret anywhere else.
+    # An entry with an empty clientID is inert; a clientID with no clientSecretName
+    # fails the render. With clientSecretRemoteKey an ExternalSecret syncs the
+    # secret from secrets.secretStore into the gateway namespace only — never into
+    # poseidon-org-env, which every vessel mounts.
+    #   - tokenOrigin: https://oauth2.googleapis.com
+    #     clientID: "123-abc.apps.googleusercontent.com"
+    #     clientSecretName: poseidon-google-oauth-client-secret
+    #     clientSecretKey: client-secret
+    #     clientSecretRemoteKey: poseidon-google-oauth-client-secret
+    #   - tokenOrigin: https://slack.com
+    #     clientID: "123.456"
+    #     clientSecretName: poseidon-slack-client-secret
+    #     teamID: T0123   # the only Slack workspace a grant may belong to
+    oauthClients: []
+    # The redirect_uri sent for every MCP grant when the gateway's own host is
+    # one an authorization server refuses (e.g. non-public TLDs). Its host must
+    # be ingress.external.host and its path /auth/mcp/callback. Empty uses the internal callback.
+    oauthPublicRedirectURL: ""
+  memory:
+    enabled: false
+    # POSEIDON_MEMORY_DREAM_MODEL picks the Claude model the dream runs on; unset is claude-sonnet-5-5.
+    # POSEIDON_MEMORY_LESSONS_SHOWN "false" stops showing agents the lessons other people's agents learned.
+    env: []
+  # The OpenCode harness (gateway.defaultHarness: opencode) on openrouter/ models, their catalog and the
+  # OpenRouter key; the OpenCode CLI and harness ship in its own vessel image (images.modules).
+  openrouter:
+    enabled: false
+    # Set by the chart that ships the module, never per deployment.
+    vesselImage: true
+    # An OpenAI-compatible endpoint (vLLM, Ollama, LiteLLM) OpenCode also runs on, its models as <id>/<model id>;
+    # at most one for now. Vessels need egress to baseURL. docs/design/opencode-harness.md
+    #   - id: local
+    #     name: Local vLLM
+    #     baseURL: http://vllm.inference.svc:8000/v1
+    #     # A Secret in sessions.namespace holding the endpoint's key; leave it out for a keyless endpoint.
+    #     apiKeySecret: {name: local-llm, key: api-key}
+    #     # Listed, never discovered: /v1/models says nothing about tool calling. Both lengths or neither.
+    #     models:
+    #       - {id: qwen3-coder-30b, name: Qwen3 Coder 30B, contextLength: 131072, outputLength: 16384}
+    providers: []
+  splits:
+    enabled: false
+  threads:
+    enabled: false
+  # Agent-transcript archive: each vessel's latest snapshot, so a chat can be restored after retention.
+  transcripts:
+    # Optional bucket override (no gs:// prefix); empty inherits storage.bucket.
+    bucket: ""
+    # Key prefix inside the bucket ("" writes at the bucket root).
+    prefix: "transcripts/"
+    # Optional backend override (gcs, s3, fs); empty inherits storage.backend.
+    backend: ""
+  write-runs:
+    enabled: false
+    # Write-run credentials — capability -> identity map for the propose -> approve -> run loop
+    # (docs/design/write-access.md). Mounted on the GATEWAY ONLY, never in a vessel pod.
+    credentials:
+      mountPath: /etc/poseidon/run-credentials
+      capabilities: []
+
+gateway:
+  # On the gateway Deployment. DATABASE_URL is read from a Secret once at start, so a rotated password needs
+  # a restart: e.g. {reloader.stakater.com/auto: "true"} where Stakater Reloader runs.
+  annotations: {}
+  # Appended to the gateway container's env, volumeMounts, initContainers and the pod's volumes.
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  extraInitContainers: []
+  # Two, so a rollout or node drain always leaves one pod behind the load balancer.
+  replicas: 2
+  port: 8080
+  # Harness a spawn runs when its caller names none (POSEIDON_DEFAULT_HARNESS). Empty: claude when
+  # modules.claude is on, else unset, and the gateway refuses a spawn that names no harness.
+  defaultHarness: ""
+  # Platform roles (docs/design/authz.md).
+  authz:
+    # Admins besides those role bindings make; held in memory, never stored. They need no binding or IdP group,
+    # so they are the way back in. Everyone else holds only what a PoseidonRoleBinding gives them.
+    admins: []
+    # Scoped permission → resource names built-in member and viewer do not cover; only admin and a
+    # PoseidonRole rule naming them do, e.g. {"write-runs.use": ["mongo-write"]}.
+    restricted: {}
+    # Admission webhook refusing a PoseidonRole or PoseidonRoleBinding the gateway would not honour
+    # (failurePolicy Fail). On when one of certManagerIssuer or caBundle is set.
+    webhook:
+      # cert-manager ClusterIssuer signing the webhook's serving certificate; cainjector fills the caBundle.
+      certManagerIssuer: ""
+      # Or the base64 PEM CA that signed secretName's certificate, when cert-manager is not used.
+      caBundle: ""
+      # Secret with tls.crt and tls.key; cert-manager writes it when certManagerIssuer is set.
+      secretName: poseidon-gateway-webhook-tls
+  packs:
+    # The org pack every vessel requires (org/<org> in the pack store). Required.
+    org: ""
+    # Optional bucket override for caching revision tarballs; empty inherits storage.bucket.
+    bucket: ""
+    # Key prefix inside the bucket ("" writes at the bucket root).
+    prefix: "packs/"
+    # Optional backend override (gcs, s3, fs); empty inherits storage.backend.
+    backend: ""
+    # Path prefixes in a pack an agent may only propose changes to; a person approves each on its card.
+    # An agent's change to any other file goes live at once. [] lets agents change every file.
+    approvalPaths: ["mcp/", "profiles/"]
+  # Public URL the gateway serves on — used for OIDC redirects and session links.
+  # Defaults to https://{ingress.host} when empty.
+  publicURL: ""
+  sidebar:
+    # The org's layer of sidebar rules (pkg/sidebarrules syntax), applied after Poseidon's platform
+    # rules and before each person's own; at most 16 KiB. Empty = no org layer.
+    orgRules: ""
+  # Sized by two independent ceilings, CPU and memory.
+  # CPU: the steady-state draw scales with the live fleet — one SSE stream per
+  # open dashboard, the vessel status projector, the 5s vessel-intent
+  # reconciler, the run sweeper — and an undersized limit pins the process
+  # there. /health always answers 200 and bounds its database checks at 2s, so
+  # CFS throttling is what can stretch it past its probe timeout, and liveness then
+  # restarts the pod, severing the dashboard, module webhooks and
+  # prompt delivery at once. Memory: promptimg reads a
+  # whole attachment into one buffer (service.go, io.ReadAll up to
+  # promptimg.MaxBytes = 200 MiB), so the limit has to clear that plus ReadAll's
+  # grow-and-copy peak or a single large paste OOM-kills the gateway. Requests
+  # match the real baseline so the scheduler reserves it instead of leaving the
+  # gateway dependent on burst it has to win against neighbours.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 512Mi
+    limits:
+      cpu: "4"
+      memory: 2Gi
+  # trust-manager ConfigMap whose `key` replaces the Postgres CA Secret and the internal-ca Certificate
+  # at the same mount paths. Empty keeps database.caSecretName and templates/gateway/internal-ca.yaml.
+  trustBundle:
+    configMapName: ""
+    key: ca-bundle.crt
+  # OIDC authentication via the organization's identity provider.
+  # When enabled, users must log in before accessing the dashboard or sessions.
+  # Vessel subdomains (vessel.baseDomain) admit only requests the gateway signed, so they need OIDC or gateway.localAuth.
+  oidc:
+    enabled: false
+    issuerURL: ""           # e.g., "https://auth.example.com"
+    clientID: "poseidon"
+    # e.g., "https://poseidon.example.internal/auth/callback". Its host is the only one the session cookie
+    # reaches (__Host-Http-, host-only); each vessel host gets its own cookie from /auth/login.
+    redirectURL: ""
+    postLogoutRedirectURL: ""  # Optional URL to redirect to after logout
+    cookieSecretName: ""    # K8s Secret name containing OIDC_COOKIE_SECRET key
+    # When set, an ExternalSecret is created to sync the cookie secret from secrets.secretStore; empty
+    # reads cookieSecretName as a Secret you created.
+    cookieSecretRemoteKey: ""  # Secret manager key (e.g. "poseidon-oidc-cookie-secret")
+    # How the gateway authenticates to the IdP's token endpoint; PKCE is used with all three.
+    #   none      public client, client_id only
+    #   secret    client_secret from the K8s Secret clientSecretName (key OIDC_CLIENT_SECRET)
+    #   assertion the gateway's projected service-account token as a jwt-bearer client_assertion
+    #             (RFC 7523); the IdP must trust this cluster's issuer and the gateway's service
+    #             account for the client as a federated credential
+    # Empty: secret when clientSecretName is set, else none.
+    clientAuth: ""
+    clientSecretName: ""
+    clientAssertion:
+      audience: ""            # what the IdP expects in aud; empty is issuerURL without a trailing slash
+      expirationSeconds: 600
+    # Requested at login; empty means openid profile email. offline_access follows useRefreshToken.
+    scopes: []
+    # Re-check every session with the IdP via its refresh token. Off: a session lasts session.revalidateGrace.
+    useRefreshToken: true
+    # Sign in a login whose IdP never states email_verified (OIDC_TRUST_UNVERIFIED_EMAIL); such an email
+    # never claims an existing person. Only for an IdP whose emails users cannot set.
+    trustUnverifiedEmail: false
+    # Claim listing a person's IdP groups/roles (e.g. groups, https://example.com/groups, or dotted
+    # path realm_access.roles), which a PoseidonRoleBinding's Group subject matches.
+    groupsClaim: ""
+    # Dashboard sessions. Durations take s/m/h, or whole d/w.
+    # Empty keeps the gateway default shown.
+    session:
+      cookieName: ""          # poseidon_session, sent as __Host-Http-poseidon_session
+      cookieSameSite: ""      # lax | strict (default lax); strict signs nobody into a module host on another site
+      maxLifetime: ""         # 7d: from login, however active
+      maxInactiveLifetime: "" # 3d: without a dashboard request
+      rotationInterval: ""    # 10m: the cookie's token is replaced this often while active
+      revalidateInterval: ""  # 5m: IdP re-check; the longest a withdrawn grant keeps working
+      revalidateGrace: ""     # 1h: refuse a session the IdP hasn't confirmed for this long
+  # Built-in single-admin login for quickstart/evaluation (mutually exclusive with gateway.oidc.enabled).
+  # Leave password and passwordSecretName empty and the gateway generates one into Secret poseidon-local-auth
+  # in its namespace on first boot, then reuses it; delete that Secret and restart to rotate.
+  localAuth:
+    enabled: false
+    email: admin@poseidon.local
+    name: Admin
+    password: ""
+    passwordSecretName: ""
+    passwordSecretKey: POSEIDON_LOCAL_AUTH_PASSWORD
+    # K8s Secret name containing OIDC_COOKIE_SECRET (required when gateway.replicas > 1).
+    cookieSecretName: ""
+
+operator:
+  # On the operator Deployment. Module env reaches it through envFrom, read once at start: e.g.
+  # {reloader.stakater.com/auto: "true"} where Stakater Reloader runs.
+  annotations: {}
+  replicas: 1
+  # The Lease the replicas elect a leader on; empty keeps the binary's default. Never change it on a
+  # live install: old and new pods then lead at once during the rollout.
+  leaderElectionID: ""
+  # Max concurrent Vessel reconciles (POSEIDON_VESSEL_CONCURRENCY). 0 uses the controller-runtime default.
+  vesselConcurrency: 0
+  # The operator's informer cache holds every Vessel CR (including queued
+  # prompt payloads) plus their pods, and in gateway mode every Gateway,
+  # HTTPRoute and Certificate as unstructured objects. A cache pinned at the
+  # ceiling stalls the process: the lease renewal and liveness probe time out
+  # and the pod crashloops on "leader election lost". The cache grows with the
+  # vessel count; 512Mi falls short near a thousand vessels, so keep real headroom.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 4Gi
+# Per-vessel session and agent container settings (consumed by the operator,
+# applied to every vessel pod it creates).
+vessel:
+  # Base domain for session subdomains (e.g. session-abc.poseidon.example.com). No Poseidon cookie
+  # reaches its hosts unasked: SSO hosts get their own host-only cookie, sso: false hosts none.
+  # Keep it on the dashboard's registrable domain, so the terminal can still be framed by the dashboard.
+  baseDomain: ""
+  # ClusterIssuer for per-vessel wildcard certs (*.{vessel}.{baseDomain})
+  # backing spec.exposedPorts subdomains (code.{vessel}.{baseDomain}, …).
+  # MUST be an internal CA issuer — one cert is minted per session, which
+  # would blow through ACME rate limits. Empty disables port exposure.
+  # The gateway trusts this CA too (templates/gateway/internal-ca.yaml, or gateway.trustBundle).
+  sessionCertIssuer: ""
+  storage:
+    # StorageClass new session PVCs are created on (POSEIDON_SESSION_STORAGE_CLASS).
+    # Empty = the cluster default.
+    storageClass: ""
+    # Render that StorageClass from this chart (WaitForFirstConsumer, allowVolumeExpansion: true).
+    createStorageClass: false
+    # CSI provisioner when createStorageClass is true (defaults to pd.csi.storage.gke.io under ingress.provider: gke).
+    provisioner: ""
+    # Optional CSI parameters.type (e.g. "hyperdisk-balanced" on GKE). Empty omits parameters.
+    diskType: ""
+  # How long a sleeping session is kept before the operator deletes the Vessel
+  # and its PVC. Lowering this deletes retained sessions on the next reconcile,
+  # so change it deliberately. A vessel with an open PR (label
+  # poseidon.codes/open-pr) is kept at least 14 days regardless.
+  retentionDays: 14
+  # A sleeping vessel wakes on the operator's current vessel and platform images (its /data stays);
+  # false keeps every vessel on the images it was created with. Annotate one vessel
+  # poseidon.codes/pin-platform: "true" to keep just that one.
+  repinPlatformOnWake: true
+  # Dev-stack ports every new vessel serves on {name}.{vessel}.{baseDomain}, beside the platform's own
+  # recording and code; sso: false skips the dashboard login. No baseDomain: no exposures at all.
+  #   - {name: web, port: 4000, sso: false}
+  exposedPorts: []
+  # Literal {name, value} env vars forwarded to agent containers only (never runner sidecars).
+  # {name: POSEIDON_PREACCEPT_CLI_NOTICES, value: "1"} pre-accepts every harness's vendor notices (noticeFiles)
+  # for every user; only set it if your agreement with those vendors allows it.
+  extraEnv: []
+  # Data-driven runner connectors: [{name, binary, capabilities, tokenEnvKey, stripEnvKeys, configMap, mountPath}].
+  # stripEnvKeys names the keys a connector emits in place of the claim's, e.g. PGHOST/PGPORT for a Postgres proxy.
+  connectors: []
+  # The one runtime of every vessel, module workload, run pod and balloon (docs/design/vessel-runtime.md,
+  # "Docker isolation"). It never moves a pod: each still runs on its shape's own pool.
+  dind:
+    # gvisor: every pod runs in a sandbox (RuntimeClass gvisor: a GKE Sandbox pool, or runsc elsewhere).
+    # privileged: dockerd is root on the node; opt in only on a cluster without a gvisor RuntimeClass (kind, minikube).
+    mode: gvisor
+    # Empty keeps the operator's pinned docker 29.x dind image.
+    image: ""
+    # Privileged dind's bridge MTU, at most the pod network's eth0 MTU (0 = 1400; GKE 1460, flannel 1450).
+    mtu: 0
+  # Boot CPU request for the agent container (agentResources). This is the
+  # primary density/cost knob: the entrypoint runs serial node/npm/agent CLI
+  # startup before the readiness gate opens, so a higher request restores
+  # near-idle boot latency on contended nodes but packs ~2x fewer vessels per
+  # node when CPU is the binding constraint. "2" is the tuned default; lower it
+  # to trade boot latency for density. The 4-core limit (burst) is unaffected.
+  agentCpuRequest: "2"
+  # Agent memory request; the 16Gi limit stays. Lower packs denser, and a build over its request
+  # is the first pod evicted under node memory pressure. Empty keeps the operator's 4Gi.
+  agentMemoryRequest: ""
+  # Node pool pinning for every standard agent-shaped pod: vessels, module workloads, sleeping vessels'
+  # run pods and the overprovisioning balloons below. Under dind.mode gvisor it must be a sandbox pool.
+  # Vessels are developer machines — multi-core bursts, a 16Gi limit over a 4Gi
+  # request, a dind sidecar — so a deployment gives them a tainted pool
+  # of their own instead of packing them next to production services. Both empty = no
+  # constraint, the scheduler places pods as before. The pool must span every
+  # zone a session PVC can live in: a waking vessel is pinned to its disk's zone.
+  #
+  # nodeSelector:
+  #   example.com/workload: poseidon-vessel
+  # tolerations:
+  #   - key: example.com/workload-type
+  #     operator: Equal
+  #     value: poseidon-vessel
+  #     effect: NoSchedule
+  nodeSelector: {}
+  tolerations: []
+  # Machines a session can pick beside the built-in standard, each on a pool of its own (a sandbox pool under
+  # dind.mode gvisor). A switchable one swaps live, so its pool must attach vessel.storage.storageClass.
+  #   highmem:
+  #     enabled: true
+  #     label: High memory (64 GB)
+  #     switchable: true
+  #     resources:
+  #       requests: {cpu: "8", memory: 60Gi}
+  #       limits: {cpu: "16", memory: 60Gi}
+  #     nodeSelector: {example.com/pool: vessel-highmem}
+  #     tolerations: [{key: example.com/pool, operator: Equal, value: vessel-highmem, effect: NoSchedule}]
+  #   gpu:
+  #     enabled: true
+  #     label: GPU
+  #     resources:
+  #       requests: {cpu: "8", memory: 48Gi}
+  #       limits: {cpu: "15", memory: 48Gi, nvidia.com/gpu: "1"}
+  machineProfiles: {}
+  # mount: image (image volume, needs node support) | copy (init container copies ~3GB per boot).
+  platform:
+    mount: copy
+  # The write-run runner (docs/design/write-access.md).
+  runner:
+    # pod: each approved run executes in a pod of its own (run-<id>-<attempt>, SA poseidon-run), and no vessel
+    # pod gets the sidecar. sidecar: runs execute beside the agent, in reach of its sandbox.
+    mode: pod
+    # https ingress the sidecar dials instead of the Service; its cert must come from sessionCertIssuer.
+    # Empty, or a pod without the session CA, keeps the plaintext Service. Run pods always use the Service.
+    gatewayURL: ""
+    # Run pods (mode pod) of a sleeping vessel; an awake one's takes its pod's node, tolerations and runtime.
+    # These add to the vessel pool; under dind.mode gvisor runtimeClassName defaults to gvisor.
+    pod:
+      runtimeClassName: ""
+      # RuntimeClasses whose sleeping-pool run pods strip security-context fields incompatible with
+      # user-space kernel sandboxes (list of strings, e.g. ["gvisor"]). null defaults to ["gvisor"]
+      # when the effective runtimeClassName is "gvisor", and [] otherwise. Set [] to disable
+      # configured runtime-name matching (awake sandboxed vessels still inherit stripping from their pod).
+      sandboxRuntimeClasses: null
+      # Extra labels merged onto every run pod (map of string -> string); null or {} adds none.
+      labels: null
+      # Label key stamped with the numeric run ID. Empty uses the neutral gateway default (poseidon/run).
+      runLabelKey: ""
+      # Image pull secret names in the sessions namespace (list of strings, e.g. ["regcred"]).
+      # null uses imagePullSecret.secretName while imagePullSecret.enabled, like vessel pods, and none otherwise; [] means none.
+      imagePullSecrets: null
+      nodeSelector: {}
+      tolerations: []
+      # Unset, run pods reach only the gateway and DNS; add connector proxies and the targets runs write to.
+      egress: []
+      # ValidatingAdmissionPolicy restricting pods created by poseidon-gateway in session namespaces.
+      # Requires Kubernetes 1.30+ (admissionregistration.k8s.io/v1); set false on older clusters.
+      admissionPolicy:
+        enabled: true
+
+# Node overprovisioning ("balloon").
+# A low-priority Deployment reserves vessel-sized capacity on spare nodes and,
+# because it runs the vessel image, keeps that 2.44GB image pre-pulled there.
+# A real vessel (priority 0) preempts a balloon, lands on a node that is already
+# up with the image cached, and the evicted balloon triggers the autoscaler to
+# warm the next node — taking node-provision + image-pull off the cold-start
+# path. Off by default; the cost is replicas x requests held idle, so size it to
+# the observed concurrent-launch rate (start at 1-2) and scale to 0
+# off-hours. Enabled per-environment via the values overlay.
+overprovision:
+  enabled: false
+  replicas: 1
+  # priorityValue MUST be below a vessel pod's priority. Vessels set no
+  # priorityClassName (priority 0), so any negative value lets the scheduler
+  # preempt balloons to place real vessels. globalDefault is never set.
+  priorityValue: -10
+  # Each balloon reserves one slot of this size; raise it to a vessel's request (vessel.agentCpuRequest,
+  # vessel.agentMemoryRequest) so a preempted balloon frees room for a whole vessel.
+  resources:
+    requests:
+      cpu: "1"
+      memory: "4Gi"
+    limits:
+      cpu: "1"
+      memory: "4Gi"
+
+# Read-only kubectl access for vessel pods. When enabled, binds a custom
+# poseidon-agent-view ClusterRole to the poseidon-agent ServiceAccount so vessels can
+# `kubectl get/describe` cluster-wide without Secrets, pods/log, pods/exec, or
+# pods/portforward. kubectl itself is always installed in poseidon-os; this flag only controls RBAC.
+vesselRBAC:
+  kubectlReadOnly: false
+  # Cluster-wide get/list/watch beyond `view` and Gateway API, rendered only with kubectlReadOnly, e.g. ArgoCD apps or nodes:
+  #   - {apiGroups: ["argoproj.io"], resources: [applications, applicationsets, appprojects]}
+  #   - {apiGroups: [""], resources: [nodes, persistentvolumes]}
+  extraReadRules: []
+
+# Where the chart's Secrets come from.
+#   external-secrets: render an ExternalSecret per Secret (templates/secrets/) and, with
+#     secretStore.create, its SecretStore; needs External Secrets Operator.
+#   existing: render none of them; create each Secret yourself under the ExternalSecret's target
+#     name and keys. Enabling imagePullSecret still wires its consumer. Each module chart
+#     handles its own Secret references. The imagePullSecret Secret is type kubernetes.io/dockerconfigjson
+#     and lives in the gateway namespace and sessions.namespace both.
+#   Switching a running install: ESO deletes the Secrets it owns with their ExternalSecret. Pause GitOps
+#     auto-sync, orphan the chart's ExternalSecrets, check the Secrets lost their ownerReferences and
+#     carry no GitOps tracking label or annotation copied from their ExternalSecret (or they are pruned),
+#     then upgrade. The kept Secrets no longer follow rotations in your secret manager; switching back
+#     needs ESO installed and lets it overwrite them.
+#     Orphan them in each of this release's namespaces (global.namespace, sessions.namespace):
+#       kubectl -n <ns> delete externalsecret --cascade=orphan \
+#         -l app.kubernetes.io/part-of=poseidon,app.kubernetes.io/managed-by=Helm
+secrets:
+  mode: external-secrets
+  # The ESO store every chart ExternalSecret reads. create: true renders a GCP Secret Manager store
+  # (gcpsm, Workload Identity as serviceAccountName); for any other provider keep create: false and set name/kind.
+  secretStore:
+    create: false
+    name: poseidon-secret-store
+    kind: SecretStore
+    # GCP project holding the Secret Manager secrets; read only with create: true.
+    projectID: ""
+    serviceAccountName: poseidon-sa
+
+# Ingress via Envoy Gateway (templates/envoy/): serves the dashboard (ingress.host) and
+# session subdomains (vessel.baseDomain) on one Envoy fleet. Needs the Envoy Gateway controller
+# and its CRDs on the cluster.
+#
+# provider controls the cloud-specific parts of ingress.external and a few defaults:
+#   generic: portable Kubernetes defaults; ingress.external uses ingress.external.className and annotations.
+#   gke: ingress.external renders GKE FrontendConfig/BackendConfig, NEG annotations and global static IP; the gateway
+#     waits longer before shutdown, the session StorageClass defaults to pd.csi.storage.gke.io, and read-only
+#     vessel RBAC also reads the networking.gke.io resources.
+ingress:
+  enabled: false
+  # Dashboard hostname (required while enabled); GATEWAY_PUBLIC_URL defaults to https://<host> when gateway.publicURL is empty.
+  host: ""
+  provider: generic
+  # TLS ClusterIssuer for cert-manager (dashboard and session wildcard certs).
+  clusterIssuer: letsencrypt-prod
+  # Public ingress exposing ONLY the webhook/callback surface (/webhook + /health) on the internet.
+  external:
+    enabled: false
+    # Required while enabled.
+    host: ""
+    # Empty uses ingress.clusterIssuer.
+    clusterIssuer: ""
+    globalStaticIpName: poseidon-external-ip   # ingress.provider gke only
+    tlsSecretName: poseidon-external-cert
+    # ingress.provider generic only: the IngressClass. Empty uses the cluster's default class.
+    className: ""
+    # Added to the Ingress under either provider. Keep them off routing: the paths below are an allowlist.
+    annotations: {}
+  envoy:
+    gatewayClassName: poseidon-envoy
+    controllerName: gateway.envoyproxy.io/gatewayclass-controller
+    # Where the controller runs the Envoy pods; the vessel web-access NetworkPolicy admits them from here.
+    proxyNamespace: envoy-gateway-system
+    replicas: 2
+    # Memory grows about 1 MiB per vessel's routes; raise the limit before ~2,500 vessels.
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        memory: 3Gi
+    service:
+      # LoadBalancer, NodePort or ClusterIP.
+      type: LoadBalancer
+      # Optional static VIP for the Envoy LoadBalancer Service.
+      loadBalancerIP: ""
+      annotations: {}
+      # Fixed node port for the listener (80 under an http:// gateway.publicURL, else 443); 0 lets Kubernetes pick.
+      # A kind cluster maps a host port to it with extraPortMappings.
+      nodePort: 0
+    # Raw TCP exposures (/agent/expose with protocol tcp), on Envoy pods and an address of their own. No sign-in guards
+    # them: whoever reaches the address can connect, so keep it on a private network. Needs the Gateway API TCPRoute kind.
+    tcp:
+      enabled: false
+      # DNS name of that address. Required while enabled, and neither the dashboard host nor under vessel.baseDomain.
+      host: ""
+      # Public ports firstPort … firstPort+ports-1, one per exposure; a sleeping vessel keeps its own. A Gateway takes 64 at most.
+      firstPort: 20000
+      ports: 50
+      replicas: 2
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 512Mi
+      service:
+        # LoadBalancer, NodePort or ClusterIP.
+        type: LoadBalancer
+        annotations: {}
+    # Chat SSE and terminal WebSockets close only after an hour idle;
+    # requestTimeout 0s lifts Envoy's 15s cap on a whole response, so a busy stream is never cut.
+    clientTimeout:
+      http:
+        idleTimeout: 3600s
+        streamIdleTimeout: 3600s
+    backendTimeout:
+      http:
+        requestTimeout: 0s
+        streamIdleTimeout: 3600s
+    # Dashboard JSON runs to hundreds of KB per call. Envoy's default content types leave text/event-stream
+    # out, so chat SSE is never buffered by a compressor.
+    # Envoy Gateway v1.10 drops a compressor whose settings block is absent, so each keeps its empty {}.
+    compressor:
+      - type: Brotli
+        brotli: {}
+      - type: Gzip
+        gzip: {}
+    # Access logs go to this collector Service over OTLP/gRPC instead of stdout, unless observability.logs.console
+    # keeps stdout too. Empty name leaves them on stdout. e.g. {name: otel-collector, namespace: observability, port: 4317}
+    accessLog:
+      otlpService:
+        name: ""
+        namespace: ""
+        port: 4317
+
+# The gateway's Postgres, its system of record (docs/design/chat.md). Required: the gateway does not
+# start without it, so point urlSecretName at your Secret, sync one in below, or turn on postgresql.
+database:
+  # Name + key of the Secret holding the connection URL the gateway reads as
+  # DATABASE_URL. From `externalSecret` below, or created out of band.
+  urlSecretName: poseidon-gateway-db-url
+  urlSecretKey: DATABASE_URL
+  # Secret holding the Postgres server CA as `ca.crt`, mounted at caMountPath so
+  # the URL can use sslmode=verify-full. Empty means no mount, and the URL is
+  # then limited to sslmode=require — encrypted, but the server is not
+  # authenticated. The cert-manager Certificate that issues the server cert emits
+  # ca.crt into the same Secret.
+  caSecretName: ""
+  caMountPath: /etc/poseidon/pg-ca
+  # externalSecret: sync a pre-existing DATABASE_URL from a secret store
+  # (secrets.secretStore unless overridden) into urlSecretName.
+  externalSecret:
+    enabled: false
+    secretStore:
+      name: ""   # defaults to secrets.secretStore.name when empty
+      kind: ""   # defaults to secrets.secretStore.kind when empty
+    remoteKey: poseidon-gateway-db-url
+
+# Optional in-chart Postgres for quickstart and small setups; off by default, production uses database.
+postgresql:
+  enabled: false
+  image:
+    repository: postgres
+    tag: "17"
+    pullPolicy: IfNotPresent
+  auth:
+    username: poseidon
+    database: poseidon
+    # Empty: chart generates a random password in the Secret (preserved across live helm upgrades via lookup;
+    # GitOps / helm template renders must set password or existingSecret so syncs don't rotate it).
+    password: ""
+    # Existing Secret holding POSTGRES_PASSWORD and DATABASE_URL; skips Secret generation when set.
+    existingSecret: ""
+  storage:
+    size: 8Gi
+    storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# The org-layer secrets Secret, provisioned outside this chart (by hand, External Secrets or your GitOps tooling)
+# in the gateway and session namespaces: every key is an env var each vessel gets, read-only in Settings.
+orgEnv:
+  secretName: ""
+  # The only keys of that Secret the write-run sidecar and the gateway get, as files; each
+  # must be a POSEIDON_CA_CERT_* PEM (e.g. [POSEIDON_CA_CERT_INTERNAL]). A key the Secret lacks is skipped.
+  caCertKeys: []
+
+# Registry pull secret for vessel and run pods. While enabled, ESO renders secretName (a
+# kubernetes.io/dockerconfigjson Secret for server) from the token at tokenRemoteKey, and vessel and run
+# pods pull with it; disabled, neither does.
+imagePullSecret:
+  enabled: false
+  secretName: ghcr-pull-secret
+  # false wires secretName into vessel and run pods without rendering its ExternalSecret: bring your own.
+  createSecret: true
+  # Registry host the token logs in to.
+  server: ghcr.io
+  # The registry user or org the token belongs to; required with enabled.
+  username: ""
+  secretStore:
+    name: ""   # defaults to secrets.secretStore.name when empty
+    kind: ""   # defaults to secrets.secretStore.kind when empty
+  tokenRemoteKey: poseidon-ghcr-token

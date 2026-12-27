@@ -1,0 +1,105 @@
+{{- if .Values.overprovision.enabled }}
+{{- $gvisor := include "poseidon.dindGVisor" . }}
+# Node overprovisioning for faster vessel cold-starts. The balloon runs the vessel image under `sleep infinity`
+# (never the entrypoint — it only holds the image + a vessel-sized resource
+# reservation) at a negative priority. When a real vessel can't be scheduled,
+# the kube-scheduler preempts a balloon, the vessel lands on that already-warm,
+# image-cached node, and the now-pending balloon makes the cluster-autoscaler
+# bring up the next spare node — moving node provisioning and the 2.44GB image
+# pull off the vessel's critical path.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: poseidon-balloon
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+value: {{ .Values.overprovision.priorityValue }}
+globalDefault: false
+description: "Poseidon overprovisioning balloons. Real vessels (priority 0) preempt these."
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poseidon-balloon
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: overprovision
+spec:
+  replicas: {{ .Values.overprovision.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-balloon
+  template:
+    metadata:
+      labels:
+        {{- include "poseidon.labels" . | nindent 8 }}
+        app.kubernetes.io/name: poseidon-balloon
+        app.kubernetes.io/component: overprovision
+        {{- with include "poseidon.podLabels" . }}{{ . | nindent 8 }}{{- end }}
+      annotations:
+        # Balloons hold no state (just `sleep`); let the autoscaler evict and
+        # reschedule them freely so they never pin a node against scale-down.
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "true"
+    spec:
+      priorityClassName: poseidon-balloon
+      automountServiceAccountToken: false
+      # Kubelet injects ~4 env vars per Service port in the namespace, and every
+      # retained vessel keeps a Service: at ~900 Services the environment passed
+      # the kernel's exec limit and the container died on
+      # "exec: argument list too long" before main. Nothing here reads them.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        {{- if not $gvisor }}
+        seccompProfile:
+          type: RuntimeDefault
+        {{- end }}
+      # Same pool as a standard vessel: a balloon reserving a slot on a node no vessel may use warms nothing.
+      {{- if $gvisor }}
+      runtimeClassName: gvisor
+      {{- end }}
+      {{- with .Values.vessel.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.vessel.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Evict instantly on preemption so the freed slot is available to the
+      # vessel without waiting out a grace period.
+      terminationGracePeriodSeconds: 0
+      {{- include "poseidon.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: balloon
+          # The vessel image on purpose: running it here pre-pulls the exact
+          # layers a claimed vessel needs onto the balloon's node.
+          image: {{ include "poseidon.vesselImage" . | quote }}
+          command: ["sleep", "infinity"]
+          resources:
+            {{- toYaml .Values.overprovision.resources | nindent 12 }}
+          securityContext:
+            {{- if not $gvisor }}
+            allowPrivilegeEscalation: false
+            {{- end }}
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+        - name: platform
+          image: {{ include "poseidon.image" (dict "Values" .Values "Chart" .Chart "key" "platform") | quote }}
+          command: ["/bin/poseidon-init", "pause"]
+          resources:
+            requests:
+              cpu: 1m
+              memory: 4Mi
+          securityContext:
+            {{- if not $gvisor }}
+            allowPrivilegeEscalation: false
+            {{- end }}
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

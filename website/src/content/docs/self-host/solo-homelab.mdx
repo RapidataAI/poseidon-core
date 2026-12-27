@@ -1,0 +1,328 @@
+---
+title: Run It for Yourself
+description: One person running Poseidon long-term on k3s or a homelab. A one-evening install with OpenCode on OpenRouter, the path to a first pull request, what happens overnight, two-node layout, phone access over a private network, and what a single-person install does not cover.
+sources:
+  - helm/poseidon/values.yaml
+  - helm/poseidon/values-quickstart.yaml
+  - helm/poseidon/templates/gateway/deployment.yaml
+  - helm/poseidon/templates/gateway/external-ingress.yaml
+  - helm/poseidon/templates/NOTES.txt
+  - gateway/internal/auth/local.go
+  - gateway/internal/web/sleepsettings.go
+  - gateway/modules/claude/vessels.go
+  - gateway/internal/agentapi/limitnote.go
+  - operator/internal/controller/vessel_pods.go
+  - operator/internal/controller/dind_sidecar.go
+  - operator/internal/controller/vessel_controller.go
+  - pkg/vesselspec/vessel.go
+  - frontend/public/sw.js
+  - gateway/modules/openrouter/image/lib/poseidon-opencode-plugin.js
+  - vessel/poseidon-event.sh
+  - helm/poseidon/templates/operator/deployment.yaml
+  - frontend/public/manifest.webmanifest
+  - docs/design/blob-storage.md
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+**For one developer who wants Poseidon always on, on their own cluster.** You start a chat from your phone before bed, the agent works in its own pod on your homelab, and in the morning there is a draft pull request under your GitHub account. It is the [quickstart](../../start/quickstart/) setup kept running: bundled Postgres, one local login, no OIDC, no domain.
+
+## One evening, start to finish
+
+### 1. Install on k3s (OpenCode on OpenRouter, no image build)
+
+This path builds no image: every image comes from GHCR, and the agent is the MIT-licensed OpenCode running on your OpenRouter key. Run it from a machine with `kubectl` pointed at your k3s cluster, Helm 3.19+ (or Helm 4), git and a browser.
+
+```bash
+git clone https://github.com/RapidataAI/poseidon-starter.git
+cd poseidon-starter
+export POSEIDON_TAG=v$(helm show chart oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon | sed -n 's/^version: //p')
+
+# Settings on top of the starter's quickstart values (bundled Postgres, local login,
+# one gateway replica, privileged Docker-in-Docker, small resource requests).
+cat > deploy/values-solo.yaml <<'EOF'
+modules:
+  claude:
+    enabled: false
+  openrouter:
+    enabled: true
+gateway:
+  defaultHarness: opencode
+  publicURL: http://localhost:8080   # change when you set up phone access
+vessel:
+  dind:
+    mtu: 1450                        # flannel's MTU, k3s's default CNI
+postgresql:
+  storage:
+    size: 8Gi
+sessions:
+  networkPolicy:
+    egressExceptCIDRs: ["10.42.0.0/16"]   # k3s's default pod CIDR
+EOF
+
+helm upgrade --install poseidon oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon \
+  --version "${POSEIDON_TAG#v}" \
+  --namespace poseidon --create-namespace \
+  -f deploy/values-quickstart.yaml \
+  -f deploy/values-solo.yaml \
+  --set global.imageTag="${POSEIDON_TAG}" \
+  --set 'images.modules.repository=ghcr.io/rapidataai/poseidon-core-module-{id}' \
+  --set images.vessel.repository=ghcr.io/rapidataai/poseidon-core-os \
+  --set images.vessel.tag="${POSEIDON_TAG}"
+
+kubectl -n poseidon rollout status deploy/poseidon-gateway
+kubectl -n poseidon get secret poseidon-local-auth -o jsonpath='{.data.POSEIDON_LOCAL_AUTH_PASSWORD}' | base64 -d; echo
+kubectl -n poseidon port-forward svc/poseidon-gateway 8080:8080
+```
+
+Open **`http://localhost:8080`**, sign in as `admin@poseidon.local` with the password printed above, add your OpenRouter key under **Settings › API keys**, and click **New chat**.
+
+Why each setting:
+
+- **`mtu: 1450`**: matches flannel; the operator's 1400 default also fits, with smaller frames. A Docker bridge above the pod's own MTU black-holes large TLS handshakes, so `docker pull` inside a vessel hangs.
+- **`egressExceptCIDRs`**: on some CNIs an empty list lets session pods reach every other pod, so this lists k3s's pod CIDR. Change it if you set `--cluster-cidr`.
+- **`images.vessel.tag`**: the starter's quickstart values set `local` for a self-built image, so this path names the release tag instead.
+
+Want Claude Code instead, or both? See [Claude Code on k3s](#claude-code-on-k3s).
+
+### 2. From first chat to first pull request
+
+<Steps>
+
+1. **Give it a URL you keep.** Do [Reach it from your phone](#reach-it-from-your-phone) first and set `gateway.publicURL` to that URL. The GitHub App's callback URL is built from it, so changing it later means editing the App too.
+
+2. **Create the GitHub App** under your personal **Settings › Developer settings › GitHub Apps › New GitHub App**, with the settings in the table below. There is no manifest or one-click flow. Generate a **client secret** and a **private key** (`.pem`), and note the **App ID**, **Client ID** and the App's URL name (slug).
+
+3. **Install the App** on your own account, on the repositories you want agents to work in.
+
+4. **Store the secrets and turn the module on:**
+
+   ```bash
+   kubectl -n poseidon create secret generic poseidon-github \
+     --from-file=POSEIDON_GITHUB_APP_PRIVATE_KEY=./my-poseidon.private-key.pem \
+     --from-literal=POSEIDON_GITHUB_APP_CLIENT_SECRET='<client secret>'
+
+   cat > deploy/values-github.yaml <<'EOF'
+   vcs:
+     host: github.com
+     defaultNamespace: your-github-login   # bare repo names clone from here
+     allowedNamespaces: []                 # empty: PRs may target only your own login
+   modules:
+     github:
+       enabled: true
+       env:
+         - {name: POSEIDON_GITHUB_APP_ID, value: "123456"}
+         - {name: POSEIDON_GITHUB_APP_CLIENT_ID, value: "Iv23li..."}
+         - {name: POSEIDON_GITHUB_APP_SLUG, value: my-poseidon}
+         - {name: POSEIDON_GITHUB_APP_REDIRECT_URL, value: https://poseidon.example.ts.net/auth/github/callback}
+         - {name: GITHUB_BOT_LOGIN, value: "my-poseidon[bot]"}
+       envFrom:
+         - secretRef: {name: poseidon-github}
+   EOF
+   ```
+
+   Rerun the `helm upgrade` command from step 1 with `-f deploy/values-github.yaml` added after `-f deploy/values-solo.yaml`.
+
+5. **Connect GitHub** in the dashboard: **Settings › API keys › GitHub › Connect GitHub**. Pull requests are opened as the account you connect here.
+
+6. **Start a chat** that names a repository and asks for a draft pull request. The agent clones with a short-lived token, pushes a branch, and the gateway opens the draft PR under your account. [From Prompt to PR](../../guides/from-prompt-to-pr/) walks through a whole run.
+
+</Steps>
+
+#### GitHub App settings for one person
+
+Taken from [Connect GitHub](../github/), adjusted for a personal account and no inbound webhook:
+
+| Setting | Value |
+| --- | --- |
+| Callback URL | `<gateway.publicURL>/auth/github/callback`, e.g. `https://poseidon.example.ts.net/auth/github/callback` |
+| Expire user authorization tokens | Ticked |
+| Webhook › Active | Unticked (the module polls every 5 minutes instead; see below) |
+| Repository permissions | Contents: read and write · Pull requests: read and write · Issues: read and write · Commit statuses: read and write · Checks: read · Actions: read · Metadata: read |
+| Workflows permission | Only if agents edit `.github/workflows/`: read and write, and then set `POSEIDON_GITHUB_APP_PERMISSIONS` to the full set, `"workflows":"write"` included |
+| Organization permissions | Members: read, only when you install the App on an organization |
+| Install on | Your own account |
+
+The OAuth redirect goes through your browser, so GitHub never has to reach your gateway for sign-in, and a URL only your private network resolves works.
+
+## What overnight looks like
+
+<Aside type="note" title="While you sleep">
+  - **A turn runs until it ends**, then the vessel sleeps after its idle timeout (set per session in the dashboard, 1 minute to 24 hours). The pod goes away and the disk stays; a message or a PR review wakes it.
+  - **Reviews and `@`-mentions on the PR wake the vessel** within one poll, every 5 minutes. A **failing CI check does not** without an inbound webhook (see [Without a webhook](#without-a-webhook-ci)).
+  - **Claude subscription at its plan limit:** the turn stops, and Poseidon writes a note into the chat naming the token that hit the limit and telling you to wait for the reset or add an API key.
+  - **OpenCode on OpenRouter when a request fails** (for example, credit runs out): Poseidon has no limit note for OpenCode. The turn ends, and OpenRouter's error is in the chat's terminal.
+  - **Either way, core does not retry** and never rotates between accounts. Send a message after the reset, or after topping up, and the agent continues on the same disk. A revoked or expired Claude token gets no special handling: the turn ends as an error, and you add a fresh one in **Settings › API keys**.
+  - **No notifications.** Core sends no email, push or chat message when a PR is ready. In the morning, open the dashboard, or your pull requests on GitHub.
+</Aside>
+
+One option for long unattended runs: **OpenCode on OpenRouter**. OpenRouter bills each request against credit you load, so there is no 5-hour or weekly subscription window to hit mid-run; you pay per token instead. For a night of heavy automation on Claude, an Anthropic API key avoids plan limits; check your provider's terms for your plan (see [Can I use my own subscription?](../../start/faq/#can-i-use-my-own-subscription)). With both harness modules on, you pick per chat.
+
+### Without a webhook: CI
+
+Clone, push, opening draft PRs, reviews, `@`-mentions, merges and new commits all reach the vessel by polling. A **failing CI check waking the vessel** needs GitHub's webhook. If you want that, expose only `/webhook` publicly: `ingress.external` renders an Ingress with exactly that allowlist (`/webhook`, `/health`, and the MCP OAuth callback when configured), or route only that path through a tunnel. Then tick **Active** on the App, set its webhook URL and secret, and add `GITHUB_WEBHOOK_SECRET` to the `poseidon-github` Secret. The full table is in [Connect GitHub](../github/#without-a-webhook).
+
+## Two nodes
+
+On k3s, session disks use the default `local-path` class, which creates each disk on the node where the vessel first runs. After that, **a vessel wakes only on that node**: if the node is down, that chat can't wake until it is back. The bundled Postgres disk is pinned the same way.
+
+The simplest arrangement is to give vessels one node of their own:
+
+```bash
+kubectl label node <vessel-node> poseidon/vessels=true
+kubectl taint node <vessel-node> poseidon/vessels=true:NoSchedule
+```
+
+```yaml
+# add to deploy/values-solo.yaml
+vessel:
+  nodeSelector:
+    poseidon/vessels: "true"
+  tolerations:
+    - {key: poseidon/vessels, operator: Equal, value: "true", effect: NoSchedule}
+```
+
+The operator applies `vessel.nodeSelector` and `vessel.tolerations` to every vessel pod. The chart sets no node selector on the gateway, operator or Postgres, and they don't tolerate the taint, so they stay on the other node. What you get:
+
+- Every session disk lives on one known node, and privileged Docker-in-Docker (root on the node) is confined to it.
+- A self-built image only has to be imported on that node.
+- Agent builds don't compete with the control plane for memory.
+
+The cost: when the vessel node is down, no vessel runs. Apply this before your first chat; disks that already exist stay on the node they were created on.
+
+## Claude Code on k3s
+
+k3s has no `kind load`. Two ways to get an org image with Claude Code onto your nodes:
+
+- **Imported by hand.** Build the org image as in [quickstart step 2](../../start/quickstart/#install-manually), then import it into containerd on every node a vessel can run on (just the vessel node, with [Two nodes](#two-nodes)):
+
+  ```bash
+  docker save poseidon-vessel:local | sudo k3s ctr images import -
+  ```
+
+  Keep a tag other than `:latest`, so Kubernetes uses the local copy instead of pulling, and repeat the import after every rebuild.
+- **From a registry.** Let the `poseidon-starter` template's CI build and push the image, and give the chart a pull secret, as in the [team guide](../kubernetes-helm/#3-create-the-namespace-and-secrets).
+
+Then set `modules.claude.enabled: true` in `deploy/values-solo.yaml`, drop `gateway.defaultHarness` (or keep `opencode` as the default), and point `images.vessel.repository` and `images.vessel.tag` at your image. With both harness modules on, the `openrouter` module mounts OpenCode from its own image beside Claude Code, and each new chat picks its harness. Add your Claude token (`claude setup-token`) under **Settings › API keys**.
+
+## Reach it from your phone
+
+The dashboard works in a phone browser and is an installable web app (it ships a web manifest and a service worker), so you can add it to your home screen. There is no native app. To reach it from outside the house, put the gateway on a **private network** you already trust, not on the public internet. Whatever you choose, set `gateway.publicURL` to the exact https URL you open and rerun `helm upgrade`: links, OAuth callbacks and the session cookie's Secure flag come from it.
+
+**Tailscale:** point a `tailscale`-class Ingress from the Tailscale Kubernetes operator at `poseidon-gateway` port 8080, set `gateway.publicURL` to the `https://<name>.<your-tailnet>.ts.net` address it gets, and leave Funnel off so it stays inside your tailnet.
+
+**k3s's bundled Traefik**, on a hostname only your VPN (WireGuard or similar) resolves, with a certificate you provide:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: poseidon
+  namespace: poseidon
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: poseidon.home.example
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  number: 8080
+  tls:
+    - hosts: [poseidon.home.example]
+      secretName: poseidon-tls
+```
+
+Keep `ingress.enabled` off for either; that switch renders Envoy Gateway resources. Chat streams and the terminal are long-lived connections, and the chart's own Envoy keeps them open for an hour idle. If yours drop after a minute or so, raise your proxy's idle and read timeouts.
+
+<Aside type="caution" title="Security: what the login protects">
+  Whoever passes local login gets your agents, your stored Claude and GitHub credentials, a terminal in every vessel, and with privileged Docker-in-Docker, root on the nodes vessels run on. The only barrier is one password with a per-IP rate limit. So:
+
+  - **Don't publish the dashboard on the internet** (a public tunnel hostname, a port forward on your router). If you use a tunnel service anyway, put its own sign-in in front of the whole hostname.
+  - **Use https** in `gateway.publicURL`. With an `http://` URL the gateway marks the session cookie as not Secure.
+  - **Never turn local login off** while anything but `kubectl port-forward` reaches the gateway. With neither local login nor OIDC the gateway refuses to start, unless `POSEIDON_AUTH_DISABLED=true` turns sign-in off entirely.
+</Aside>
+
+## What a single-person install leaves to you
+
+The chart accepts local login behind an Ingress; the gateway refuses local login only when OIDC is also on. Each piece of the quickstart setup and what it leaves to you:
+
+| Holds up for one person | What you take on yourself |
+| --- | --- |
+| **Local login** (`gateway.localAuth`): one account, a password the gateway generates into the `poseidon-local-auth` Secret and keeps across restarts, and at most 10 failed sign-ins per client IP in 5 minutes | No second account, no 2FA, no single sign-on. It is one shared password, so treat it as one |
+| **Bundled Postgres** (`postgresql.enabled`): a `postgres:17` StatefulSet whose password survives `helm upgrade` | No backups. Chats, settings and pack revisions live there, so back it up yourself (for example a nightly `pg_dump`) |
+| **One gateway replica** (the quickstart sets `gateway.replicas: 1`) | Every upgrade or restart is a short outage |
+| **Your cluster's default StorageClass** for session disks (`vessel.storage.storageClass: ""`, which is `local-path` on k3s) | A `local-path` disk lives on one node, so a vessel wakes only on the node that holds its disk. `local-path` does not support volume expansion, so resizing a session's disk will not work |
+| **Privileged Docker-in-Docker** (`vessel.dind.mode: privileged`) | `dockerd` runs as root on the node, and agents run with tool permissions bypassed. An agent, or a prompt injection it reads, can reach root on that node. Give vessels a node you are fine with that on, or install gVisor and use `vessel.dind.mode: gvisor` |
+
+Move to [the team setup](../kubernetes-helm/) when a second person needs to sign in: local login has exactly one account, and OIDC replaces it.
+
+## What you give up without a domain
+
+Without wildcard DNS and Envoy Gateway, leave `vessel.baseDomain` empty. Here is what that costs:
+
+| Works | Needs session subdomains (`vessel.baseDomain`, Envoy Gateway, an internal CA) |
+| --- | --- |
+| Chat, sleep and wake, the org pack editor | Dev servers an agent starts, previewed at `{name}.{vessel}.{baseDomain}` (`vessel.exposedPorts`) |
+| Following the agent in the chat | The live terminal (without a subdomain, `/sessions/<id>/` shows only the vessel's status page) |
+| | The platform's own per-vessel exposures, such as the browser module's recordings |
+| Draft pull requests, with core's `github` module | |
+
+If you later want them, the [team guide's prerequisites](../kubernetes-helm/#before-you-start) list what to add.
+
+## Will it fit? Footprint of an idle install
+
+All numbers are Kubernetes **requests** (what the scheduler reserves) and **limits** (the most a container may use). The quickstart values lower several defaults; the last column shows the chart default.
+
+| Piece | Request (quickstart values) | Limit | Chart default request |
+| --- | --- | --- | --- |
+| Gateway, 1 replica | 100m CPU, 128Mi | 1 CPU, 512Mi | 1 CPU, 512Mi, 2 replicas |
+| Operator | 50m CPU, 128Mi | 500m CPU, 512Mi | 50m CPU, 1Gi |
+| Bundled Postgres | 100m CPU, 256Mi; 4Gi disk | 1 CPU, 1Gi | same; 8Gi disk |
+| **Control plane, idle** | **250m CPU, 512Mi** | | |
+| Each **awake** vessel: agent container | 500m CPU, 1Gi | 4 CPU, 16Gi | 2 CPU, 4Gi |
+| Each awake vessel: Docker-in-Docker sidecar | 50m CPU, 128Mi | 2 CPU, 4Gi | same |
+| **Each awake vessel** | **550m CPU, 1152Mi** | 6 CPU, 20Gi | |
+| Each **sleeping** vessel | 0 CPU, 0 memory; its disk only | | |
+| Each session disk | 4Gi by default, resizable up to 50Gi | | |
+
+Disk adds up as session count × disk size: ten retained sessions at the 4Gi default hold 40Gi. A sleeping session's disk is deleted after `vessel.retentionDays` (14 by default), or at least 14 days after it opened a pull request that is still open. Each boot also copies the platform into the pod (about 3 GB with the default `vessel.platform.mount: copy`), so keep node disk free for it.
+
+Limits are what one busy build may use, not what it reserves: a single awake vessel may grow to 20Gi, more than a 16 GB mini-PC has. Under node memory pressure, a build over its request is the first pod evicted, so count the builds you expect to run at once, not the chats.
+
+## Optional: transcripts and Restore on a local disk
+
+Blob storage on a local volume gives you the transcript archive, so **Restore chat** can bring back a chat whose disk retention deleted, and the file dump. The starter's quickstart values already turn those modules on (`modules.preset: core`); they need somewhere to write. Create a `ReadWriteOnce` claim:
+
+```bash
+kubectl -n poseidon apply -f - <<'EOF'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: poseidon-blobs
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+EOF
+```
+
+```yaml
+# add to deploy/values-solo.yaml
+storage:
+  backend: fs
+  bucket: poseidon
+  fs:
+    existingClaim: poseidon-blobs
+```
+
+The chart refuses the `fs` backend without a claim, and with more than one gateway replica.
+
+## Upgrading
+
+Change `POSEIDON_TAG` (and rebuild a Claude Code org image on the same release), then rerun the `helm upgrade` command with the same `-f` files. A sleeping vessel wakes on the new images with its disk intact. With one gateway replica, each upgrade is a short outage.

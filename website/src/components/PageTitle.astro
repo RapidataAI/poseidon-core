@@ -1,0 +1,65 @@
+---
+import { getImage } from 'astro:assets';
+import plates from '../assets/plates.webp';
+
+const { entry } = Astro.locals.starlightRoute;
+const { title } = entry.data;
+const sections = ['start', 'self-host', 'concepts', 'guides', 'extend', 'reference'];
+const chapter = sections.indexOf(entry.id.split('/')[0]);
+const image = await getImage({ src: plates, format: 'webp', quality: 82, width: 1600 });
+---
+
+{entry.data.template !== 'splash' && (
+  <div class="chapter">
+    <h1 id="_top">{title}</h1>
+    {chapter >= 0 && (
+      <div
+        aria-hidden="true"
+        class="plate"
+        style={{
+          backgroundImage: 'url(' + image.src + ')',
+          backgroundPosition: (chapter % 2) * 100 + '% ' + Math.floor(chapter / 2) * 50 + '%',
+        }}
+      ></div>
+    )}
+  </div>
+)}
+<style>
+  .chapter {
+    background: var(--sl-color-bg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 0;
+  }
+  h1 {
+    font: 400 clamp(2.4rem, 4vw, 4.7rem)/1.01 var(--display);
+    letter-spacing: -0.055em;
+    color: var(--ps-text);
+    text-wrap: balance;
+  }
+  .plate {
+    width: 29%;
+    flex: none;
+    aspect-ratio: 1.5;
+    background-size: 200% 300%;
+    mix-blend-mode: multiply;
+  }
+  :global([data-theme='dark']) .plate {
+    filter: invert() sepia(0.6);
+    mix-blend-mode: screen;
+  }
+  @media (max-width: 40rem) {
+    .chapter {
+      padding: 0;
+      gap: 0.5rem;
+    }
+    .plate {
+      width: min(22%, 5.7rem);
+    }
+    h1 {
+      font-size: clamp(2rem, 9vw, 3rem);
+    }
+  }
+</style>

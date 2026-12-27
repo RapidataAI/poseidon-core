@@ -1,0 +1,50 @@
+{
+  "mcpServers": {
+    "Example": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp"
+    },
+    "acme-docs": {
+      "headers": {
+        "Authorization": "Bearer ${ACME_DOCS_API_KEY}"
+      },
+      "type": "http",
+      "url": "https://mcp.acme-docs.example/mcp"
+    },
+    "example-mail": {
+      "headers": {
+        "Authorization": "Bearer ${POSEIDON_AUTH_TOKEN}",
+        "X-Poseidon-Session": "${POSEIDON_SESSION_KEY:-}",
+        "X-Poseidon-Vessel": "${POSEIDON_VESSEL_NAME}"
+      },
+      "type": "http",
+      "url": "https://gw.example/agent/mcp/example-mail"
+    },
+    "gdrive": {
+      "headers": {
+        "Authorization": "Bearer ${POSEIDON_AUTH_TOKEN}",
+        "X-Poseidon-Session": "${POSEIDON_SESSION_KEY:-}",
+        "X-Poseidon-Vessel": "${POSEIDON_VESSEL_NAME}"
+      },
+      "type": "http",
+      "url": "https://gw.example/agent/mcp/gdrive"
+    },
+    "playwright": {
+      "command": "/opt/poseidon-modules/browser/libexec/browser-mcp",
+      "env": {
+        "FONTCONFIG_FILE": "/opt/poseidon-modules/browser/share/fontconfig/fonts.conf",
+        "LD_LIBRARY_PATH": "/opt/poseidon-modules/browser/lib",
+        "PLAYWRIGHT_BROWSERS_PATH": "/opt/poseidon-modules/browser/ms-playwright"
+      }
+    },
+    "slack": {
+      "headers": {
+        "Authorization": "Bearer ${POSEIDON_AUTH_TOKEN}",
+        "X-Poseidon-Session": "${POSEIDON_SESSION_KEY:-}",
+        "X-Poseidon-Vessel": "${POSEIDON_VESSEL_NAME}"
+      },
+      "type": "http",
+      "url": "https://gw.example/agent/mcp/slack"
+    }
+  }
+}

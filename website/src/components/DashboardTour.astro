@@ -1,0 +1,321 @@
+---
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const stops = [
+  [
+    'Rollout plan',
+    'Delegate across repositories',
+    'Give the lead agent two specs. It maps the dependencies across eight repositories and starts the work that can run in parallel.',
+  ],
+  [
+    'Needs you',
+    'Step in where it counts',
+    'One agent needs a decision about flaky tests. Open its chat and give it direction while the other agents keep working.',
+  ],
+  [
+    'Progress report',
+    'Review the next change',
+    'The lead reports which PRs merged, which need review and what each merge unlocks. Here, merging API2 clears the way for API3.',
+  ],
+];
+---
+
+<div class="tour">
+  <h2>
+    One dashboard, <i>many agents.</i>
+  </h2>
+  <fieldset>
+    <legend class="sr-only">Explore the dashboard</legend>
+    {stops.map(([, title, copy], i) => (
+      <label>
+        <input type="radio" name="dashboard-region" value={i} checked={i === 0} />
+        <span class="number">0{i + 1}</span>
+        <span>
+          <strong>{title}</strong>
+          <span class="caption">{copy}</span>
+        </span>
+      </label>
+    ))}
+  </fieldset>
+  <figure>
+    <div class="frame">
+      <div class="viewport">
+        <div class="screenshot">
+          {['light', 'dark'].map((mode) => (
+            <img
+              class={mode}
+              src={base + 'images/dashboard-' + mode + '.png'}
+              width="1440"
+              height="900"
+              loading="lazy"
+              alt="Poseidon dashboard with active chats, a conversation about a multi-repository checkout change, and vessel details."
+            />
+          ))}
+          <span class="focus" aria-hidden="true"></span>
+        </div>
+      </div>
+    </div>
+    <figcaption>
+      <span>
+        {stops.map(([name]) => (
+          <span>{name}</span>
+        ))}
+      </span>
+      {['light', 'dark'].map((mode) => (
+        <a class={mode} href={base + 'images/dashboard-' + mode + '.png'} target="_blank" rel="noopener">
+          Full view ↗
+        </a>
+      ))}
+    </figcaption>
+  </figure>
+</div>
+<style>
+  .tour {
+    display: grid;
+    grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+    grid-template-areas: 'screen title' 'screen stops';
+    align-items: center;
+    column-gap: 5cqw;
+    margin: 3cqw 0;
+    --left: 24%;
+    --width: 55%;
+    --top: 10%;
+    --height: 31%;
+    --pan: -24%;
+    --zoom: 181.818%;
+  }
+  .tour:has(input[value='1']:checked) {
+    --left: 5%;
+    --width: 19%;
+    --top: 10%;
+    --height: 26%;
+    --pan: -3%;
+    --zoom: 333.333%;
+  }
+  .tour:has(input[value='2']:checked) {
+    --top: 41%;
+    --height: 17%;
+  }
+  h2 {
+    grid-area: title;
+    align-self: end;
+    font: 400 clamp(48px, 5cqw, 110px)/0.95 var(--display);
+    letter-spacing: -0.06em;
+    margin: 0 0 2cqw;
+    color: inherit;
+  }
+  fieldset {
+    grid-area: stops;
+    align-self: start;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  label {
+    position: relative;
+    display: grid;
+    grid-template-columns: 2rem 1fr;
+    gap: 1cqw;
+    align-items: start;
+    padding: 1.15cqw 0;
+    border-top: 1px solid #092b405c;
+    cursor: pointer;
+  }
+  input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+  label:has(:focus-visible) {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+  }
+  .number {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border: 1px solid;
+    border-radius: 50%;
+    font: 13px var(--sl-font-mono);
+  }
+  label:has(:checked) .number {
+    color: var(--paper);
+    background: var(--red);
+    border-color: var(--red);
+  }
+  label:hover strong,
+  label:has(:checked) strong {
+    color: var(--red);
+  }
+  strong {
+    display: block;
+    font: normal clamp(23px, 1.95cqw, 44px)/1.15 var(--display);
+    letter-spacing: -0.035em;
+  }
+  .caption {
+    display: block;
+    line-height: 1.45;
+    font-size: clamp(14px, 1.03cqw, 21px);
+    margin-top: 6px;
+    font-weight: 450;
+  }
+  figure {
+    grid-area: screen;
+    margin: 0;
+    min-width: 0;
+  }
+  .frame {
+    padding: 7px;
+    position: relative;
+    border: 1px solid #092b4099;
+  }
+  .frame::before,
+  .frame::after {
+    content: '';
+    position: absolute;
+    inset: -4px 3px;
+    border-inline: 1px solid #092b4099;
+    pointer-events: none;
+  }
+  .frame::after {
+    inset: 3px -4px;
+    border-inline: 0;
+    border-block: 1px solid #092b4099;
+  }
+  .viewport {
+    overflow: hidden;
+  }
+  .screenshot {
+    position: relative;
+  }
+  img {
+    display: block;
+    max-width: none;
+    width: 100%;
+    height: auto;
+  }
+  .dark,
+  :global([data-theme='dark']) .light {
+    display: none;
+  }
+  :global([data-theme='dark']) .dark {
+    display: block;
+  }
+  .focus {
+    position: absolute;
+    inset: var(--top) auto auto var(--left);
+    height: var(--height);
+    width: var(--width);
+    box-shadow:
+      inset 0 0 0 2px var(--red),
+      0 0 0 100vw #08273829;
+  }
+  figcaption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font: 12px var(--sl-font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    margin-top: 18px;
+  }
+  figcaption a {
+    color: inherit;
+    text-decoration: none;
+  }
+  figcaption a:hover {
+    color: var(--red);
+    text-decoration: underline;
+  }
+  figcaption span span {
+    display: none;
+  }
+  .tour:has(input[value='0']:checked) figcaption span:first-child > span:nth-child(1),
+  .tour:has(input[value='1']:checked) figcaption span:first-child > span:nth-child(2),
+  .tour:has(input[value='2']:checked) figcaption span:first-child > span:nth-child(3) {
+    display: inline;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .focus {
+      transition:
+        left 0.35s,
+        top 0.35s,
+        height 0.35s,
+        width 0.35s;
+    }
+    .screenshot {
+      transition:
+        transform 0.35s,
+        width 0.35s;
+    }
+  }
+  @media (max-width: 68rem) {
+    .tour {
+      grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+      grid-template-areas: 'title title' 'screen stops';
+      gap: 1.5rem 4vw;
+      margin: 2.5rem 0;
+    }
+    h2 {
+      margin: 0;
+      font-size: 6vw;
+    }
+    label {
+      grid-template-columns: 1.75rem 1fr;
+    }
+    .caption {
+      display: none;
+    }
+    label:has(:checked) .caption {
+      display: block;
+    }
+  }
+  @media (max-width: 50rem) {
+    .tour {
+      grid-template-columns: 100%;
+      grid-template-areas: 'title' 'screen' 'stops';
+      margin: 28px 0;
+      gap: 22px;
+    }
+    h2 {
+      font-size: clamp(39px, 10.5vw, 66px);
+    }
+    label {
+      padding: 13px 0;
+      gap: 14px;
+    }
+    .caption {
+      font-size: 15px;
+    }
+    figcaption {
+      font-size: 11px;
+    }
+  }
+  @media (max-width: 37rem) {
+    .viewport {
+      aspect-ratio: 1.16;
+    }
+    .screenshot {
+      width: var(--zoom);
+      transform: translateX(var(--pan));
+    }
+    .focus {
+      box-shadow:
+        inset 0 0 0 2px var(--red),
+        0 0 0 100vw #08273838;
+    }
+  }
+  figcaption {
+    font: 500 13px/1.4 var(--sl-font);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .frame::before,
+  .frame::after {
+    content: none;
+  }
+  h2 i {
+    font-style: normal;
+  }
+</style>

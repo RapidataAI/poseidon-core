@@ -1,0 +1,44 @@
+/* Tide: warm paper and charcoal, sea-teal for life, coral for what needs you
+   (docs/design/themes-and-layouts.md). The two blocks set the whole palette. */
+[data-theme="tide-light"] {
+  color-scheme: light;
+  --radius: 10px;
+  --backdrop: #ebe5da;
+  --surface-app: #f7f4ee; --surface-panel: #f2ede4; --surface-card: #fffdf9; --surface-inset: #ebe5da;
+  --surface-hover: rgba(60, 45, 20, 0.05); --surface-active: rgba(15, 107, 102, 0.10);
+  --border-hairline: #e3dccf; --border-strong: #d3cabb; --border-focus: #0f6b66;
+  --text-strong: #1c1914; --text-body: #4a443b; --text-muted: #746c60; --text-faint: #a1988a;
+  --brand: #0f6b66; --accent-live: #12857c; --accent-cyan: #1a8fa0;
+  --status-running: #12857c; --status-pending: #a8690f; --status-sleeping: #a1988a;
+  --status-done: #12857c; --status-failed: #c23b3b; --status-review: #a8690f;
+  --status-blocked: #c23b3b; --status-merged: #7a4ea3; --status-planning: #1a8fa0;
+  --status-waiting: #cf522e;
+  --agent-orange: #c5652f; --agent-green: #0a8f6f; --agent-violet: #6f5cf0; --agent-blue: #1a73e8; --agent-pink: #c2185b; --agent-amber: #b06000;
+  --shadow-sm: 0 1px 2px rgba(60, 45, 20, 0.07); --shadow-lg: 0 12px 32px rgba(60, 45, 20, 0.16);
+  --shadow-frame: 0 10px 40px rgba(60, 45, 20, 0.10), 0 2px 8px rgba(60, 45, 20, 0.05);
+  --shadow-pop: 0 14px 34px -8px rgba(60, 45, 20, 0.28);
+}
+[data-theme="tide-dark"] {
+  color-scheme: dark;
+  --radius: 10px;
+  --backdrop: #0e0d0b;
+  --surface-app: #141210; --surface-panel: #171513; --surface-card: #1f1c18; --surface-inset: #1c1a16;
+  --surface-hover: rgba(255, 245, 225, 0.045); --surface-active: rgba(99, 203, 187, 0.12);
+  --border-hairline: #29251f; --border-strong: #3a342d; --border-focus: #63cbbb;
+  --text-strong: #f3eee5; --text-body: #cbc3b5; --text-muted: #9a9284; --text-faint: #6f675b;
+  --brand: #2b9284; --accent-live: #63cbbb; --accent-cyan: #5fc4d4;
+  --status-running: #63cbbb; --status-pending: #f0b45a; --status-sleeping: #8a8274;
+  --status-done: #63cbbb; --status-failed: #ff6b5c; --status-review: #f0b45a;
+  --status-blocked: #ff6b5c; --status-merged: #c4a2ea; --status-planning: #5fc4d4;
+  --status-waiting: #ff8d6c;
+  --agent-orange: #f0a070; --agent-green: #4fc49a; --agent-violet: #b39cff; --agent-blue: #6cb0ff; --agent-pink: #f48fb1; --agent-amber: #f6c24a;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-frame: 0 10px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, 0.8);
+}
+
+/* Minimal: no hairlines between the rail, the chat list and the page. */
+.minimal-layout > div > aside {
+  border-color: transparent;
+  background: var(--surface-app);
+}

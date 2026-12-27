@@ -1,0 +1,43 @@
+{{- $coreNonAgent := list "browser" "dump" "github" "mcp" "memory" "splits" "threads" "transcripts" "write-runs" -}}
+{{- $claudeOn := include "poseidon.moduleOn" (dict "root" . "id" "claude") -}}
+{{- $hasExternalModule := false -}}
+{{- range $id, $mod := omit .Values.modules "preset" "compiled" "requires" "settings" "claude" -}}
+  {{- if and (not (has $id $coreNonAgent)) (include "poseidon.moduleOn" (dict "root" $ "id" $id)) -}}
+    {{- $hasExternalModule = true -}}
+  {{- end -}}
+{{- end -}}
+{{- $defaultHarness := toString (dig "defaultHarness" "" (.Values.gateway | default dict)) -}}
+{{- if and (not $claudeOn) (not $hasExternalModule) (eq $defaultHarness "") }}
+WARNING: No agent harness module is enabled (modules.claude.enabled is false by default).
+Vessel spawns will fail until at least one agent harness module is enabled:
+  - Claude Code: pass --set modules.claude.enabled=true (or set modules.claude.enabled: true in values.yaml)
+  - OpenCode on OpenRouter: --set modules.openrouter.enabled=true --set gateway.defaultHarness=opencode
+  - Another harness: enable its out-of-tree module and set gateway.defaultHarness
+{{- end }}
+{{- $authOptOut := false -}}
+{{- range .Values.gateway.extraEnv | default list -}}
+  {{- if and (eq (toString .name) "POSEIDON_AUTH_DISABLED") (eq (toString .value) "true") -}}{{- $authOptOut = true -}}{{- end -}}
+{{- end -}}
+{{- if not (or .Values.gateway.oidc.enabled .Values.gateway.localAuth.enabled $authOptOut) }}
+
+WARNING: Neither gateway.oidc nor gateway.localAuth is enabled, so the gateway refuses to start.
+Enable one, or (local development only) add POSEIDON_AUTH_DISABLED=true to gateway.extraEnv.
+{{- end }}
+{{- if .Values.gateway.localAuth.enabled }}
+{{- $ns := include "poseidon.namespace" . }}
+
+Poseidon is running with built-in local authentication (quickstart / evaluation):
+  1. Forward the dashboard locally:
+       kubectl -n {{ $ns }} port-forward svc/poseidon-gateway 8080:{{ .Values.gateway.port }}
+  2. Open http://localhost:8080 and sign in as {{ .Values.gateway.localAuth.email | default "admin@poseidon.local" }}.
+     {{- if not (or .Values.gateway.localAuth.password .Values.gateway.localAuth.passwordSecretName) }}
+     Read the generated password, which the gateway keeps across restarts:
+       kubectl -n {{ $ns }} get secret poseidon-local-auth -o jsonpath='{.data.POSEIDON_LOCAL_AUTH_PASSWORD}' | base64 -d
+     {{- end }}
+{{- end }}
+{{- if not .Values.sessions.networkPolicy.egressExceptCIDRs }}
+
+NOTE: sessions.networkPolicy.egressExceptCIDRs is empty. On a CNI whose ipBlock also matches pod IPs (Calico),
+the session egress policy's 0.0.0.0/0 then admits every pod, other sessions and the control plane included:
+list the cluster's pod CIDR there. Cilium (GKE Dataplane V2) needs none.
+{{- end }}

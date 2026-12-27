@@ -1,0 +1,90 @@
+name: Docs
+
+on:
+  pull_request:
+    paths:
+      - 'website/**'
+      - '.github/workflows/docs.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & verify docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+        env:
+          DOCS_SITE: ${{ vars.DOCS_SITE || 'https://poseidon.codes' }}
+          DOCS_BASE: ${{ vars.DOCS_BASE || '/' }}
+      - name: Verify GitHub Pages subpath build
+        run: npm run build
+        env:
+          DOCS_SITE: https://example.com
+          DOCS_BASE: /poseidon-core
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run check:theme
+        env:
+          DOCS_BASE: /poseidon-core
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    # Custom domain (poseidon.codes) lives in Repo Settings -> Pages (actions/deploy-pages ignores CNAME files).
+    # Verify domain in org settings + point DNS first, enable Enforce HTTPS, then set repo var DOCS_PAGES=true.
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      !github.event.repository.private &&
+      vars.DOCS_PAGES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: pages
+        uses: actions/configure-pages@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - working-directory: website
+        run: npm ci && npm run build
+        env:
+          DOCS_SITE: ${{ vars.DOCS_SITE || steps.pages.outputs.origin || 'https://poseidon.codes' }}
+          DOCS_BASE: ${{ vars.DOCS_BASE || steps.pages.outputs.base_path || '/' }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: website/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

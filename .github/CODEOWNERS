@@ -1,0 +1,58 @@
+# Ownership map the Code owners check (.github/workflows/code-owners.yml) enforces on main
+# (docs/design/modules.md#ownership); a deployment repo can wire the same script.
+* @LucStr @jorgeparavicini
+
+
+# The write-run loop: the credential-holding half (docs/design/write-access.md). Named file by
+# file so that moving any of it into a module changes who must approve, never by accident.
+/gateway/internal/runnerapi/ @LucStr
+/gateway/server/runner_test.go @LucStr
+/gateway/internal/vesselhooks/ @LucStr
+/pkg/runspec/ @LucStr
+/pkg/podlayout/ @LucStr
+/pkg/writerunsapi/ @LucStr
+/pkg/oauthgrant/ @LucStr
+/pkg/vesselspec/vessel.go @LucStr
+/cmd/poseidon-runner/ @LucStr
+/operator/internal/controller/runner_sidecar.go @LucStr
+/operator/internal/controller/runner_sidecar_test.go @LucStr
+/operator/internal/controller/run_dispatch.go @LucStr
+/api/v1alpha1/vessel_types.go @LucStr
+/config/crd/bases/poseidon.codes_vessels.yaml @LucStr
+/helm/poseidon/templates/crds/vessel-crd.yaml @LucStr
+/images/platform/Dockerfile @LucStr
+/images/which.golden @LucStr
+/helm/poseidon/values.yaml @LucStr
+/helm/poseidon/templates/gateway/deployment.yaml @LucStr
+/helm/poseidon/templates/gateway/rbac.yaml @LucStr
+/helm/poseidon/templates/operator/rbac.yaml @LucStr
+/docs/design/write-access.md @LucStr
+
+# Core feature modules (docs/design/modules.md): each module's paths go to its manifest
+# owners plus @LucStr, so a one-owner module can still get a second approval.
+/gateway/modules/browser/ @LucStr
+/gateway/modules/claude/ @LucStr
+/frontend/src/modules/claude/ @LucStr
+/gateway/modules/openrouter/ @LucStr
+/frontend/src/modules/openrouter/ @LucStr
+/gateway/modules/dump/ @LucStr
+/frontend/src/modules/dump/ @LucStr
+/packs/modules/claude/ @LucStr
+/packs/modules/dump/ @LucStr
+/gateway/modules/mcp/ @LucStr
+/frontend/src/modules/mcp/ @LucStr
+/packs/modules/mcp/ @LucStr
+/gateway/modules/github/ @LucStr
+/frontend/src/modules/github/ @LucStr
+/gateway/modules/memory/ @LucStr
+/frontend/src/modules/memory/ @LucStr
+/gateway/modules/splits/ @LucStr
+/frontend/src/modules/splits/ @LucStr
+/packs/modules/splits/ @LucStr
+/gateway/modules/threads/ @LucStr
+/pkg/threadsapi/ @LucStr
+/gateway/modules/transcripts/ @LucStr
+/frontend/src/modules/transcripts/ @LucStr
+/gateway/modules/write-runs/ @LucStr
+/frontend/src/modules/write-runs/ @LucStr
+/packs/modules/write-runs/ @LucStr

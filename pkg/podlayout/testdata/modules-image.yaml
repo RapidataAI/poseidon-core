@@ -1,0 +1,37 @@
+containers:
+- command:
+  - /opt/poseidon/bin/entrypoint.sh
+  env:
+  - name: POSEIDON_BIN
+    value: /opt/poseidon/bin
+  - name: POSEIDON_MODULES
+    value: browser,fixture
+  image: org
+  name: agent
+  resources: {}
+  volumeMounts:
+  - mountPath: /opt/poseidon
+    name: poseidon-platform
+    readOnly: true
+  - mountPath: /opt/poseidon-modules/browser
+    name: poseidon-module-browser
+    readOnly: true
+  - mountPath: /opt/poseidon-modules/fixture
+    name: poseidon-module-fixture
+    readOnly: true
+- image: docker
+  name: dind
+  resources: {}
+volumes:
+- image:
+    pullPolicy: IfNotPresent
+    reference: reg/poseidon-platform:v1
+  name: poseidon-platform
+- image:
+    pullPolicy: IfNotPresent
+    reference: reg/poseidon-module-browser:v1
+  name: poseidon-module-browser
+- image:
+    pullPolicy: IfNotPresent
+    reference: reg/poseidon-module-fixture:v1
+  name: poseidon-module-fixture

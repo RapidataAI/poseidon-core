@@ -1,0 +1,206 @@
+package transcripts
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+
+	"github.com/RapidataAI/poseidon-core/pkg/moduleapi"
+	"github.com/RapidataAI/poseidon-core/pkg/vesselspec"
+)
+
+// maxSnapshotBytes caps one upload; a larger body is refused before it is read.
+const maxSnapshotBytes = 256 << 20
+
+// RestoreSessionHeader names the source chat's session key on a restore download.
+const RestoreSessionHeader = "X-Poseidon-Restore-Session-Key"
+
+// RestoreScopeHeader is RestoreScopeVessel on a download of a whole snapshot, the caller's own or a one-chat
+// vessel's it forks, which it puts back in place; a download without it is one chat to fork.
+const (
+	RestoreScopeHeader = "X-Poseidon-Restore-Scope"
+	RestoreScopeVessel = "vessel"
+)
+
+const (
+	metaOwner   = "poseidon-owner"
+	metaHarness = "poseidon-harness"
+)
+
+// restoreMark is what a restored vessel unpacks: the session of a vessel that is gone, or with Whole its
+// entire snapshot, which a harness that cannot fork one chat forks, from a vessel hosting just that chat.
+type restoreMark struct {
+	SourceVessel string `json:"sourceVessel"`
+	SessionKey   string `json:"sessionKey"`
+	Whole        bool   `json:"whole,omitempty"`
+	// ChatID is the forked chat, which a Whole fork's source must still host alone when it is downloaded.
+	ChatID string `json:"chatId,omitempty"`
+}
+
+type agentAPI struct {
+	store   Store
+	cluster moduleapi.Cluster
+	chats   moduleapi.ChatAuthors
+	agents  moduleapi.AgentPoint
+}
+
+// callerVessel is the authenticated vessel; every key below derives from it, so a vessel reads
+// and writes only what is its own.
+func callerVessel(w http.ResponseWriter, r *http.Request) (moduleapi.Viewer, bool) {
+	v, ok := moduleapi.ViewerFromContext(r.Context())
+	if !ok || v.Vessel == "" {
+		moduleapi.WriteError(w, http.StatusUnauthorized, "unauthenticated", "a vessel token is required")
+		return v, false
+	}
+	return v, true
+}
+
+// put replaces the calling vessel's snapshot with the request body, a tar.gz of its transcript dirs.
+func (a *agentAPI) put(w http.ResponseWriter, r *http.Request) {
+	caller, ok := callerVessel(w, r)
+	if !ok {
+		return
+	}
+	if r.ContentLength > maxSnapshotBytes {
+		moduleapi.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the snapshot exceeds 256 MiB")
+		return
+	}
+	harness, err := vesselspec.ParseHarness(r.URL.Query().Get("harness"))
+	if err != nil {
+		moduleapi.WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	n, err := a.store.Put(r.Context(), snapshotKey(caller.Vessel), http.MaxBytesReader(w, r.Body, maxSnapshotBytes),
+		map[string]string{metaOwner: caller.VesselOwnerID, metaHarness: string(harness)})
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		moduleapi.WriteError(w, http.StatusRequestEntityTooLarge, "too_large", "the snapshot exceeds 256 MiB")
+		return
+	}
+	if err != nil {
+		slog.ErrorContext(r.Context(), "transcripts: store the snapshot", "vessel", caller.Vessel, "err", err)
+		moduleapi.WriteError(w, http.StatusInternalServerError, "internal", "failed to store the snapshot")
+		return
+	}
+	if err := saveAgent(r.Context(), a.store, a.cluster, caller.Vessel); err != nil {
+		slog.WarnContext(r.Context(), "transcripts: record the agent", "vessel", caller.Vessel, "err", err)
+	}
+	slog.InfoContext(r.Context(), "transcripts: snapshot stored", "vessel", caller.Vessel, "bytes", n)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// restore streams what the calling vessel unpacks on its first boot: its own snapshot whole, or else the
+// chat it was started to restore, cut down to that chat unless its mark is Whole; 204 when there is neither.
+func (a *agentAPI) restore(w http.ResponseWriter, r *http.Request) {
+	caller, ok := callerVessel(w, r)
+	if !ok {
+		return
+	}
+	src, whole, err := a.restoreSource(r, caller.Vessel)
+	switch {
+	case err != nil:
+		slog.ErrorContext(r.Context(), "transcripts: read the restore", "vessel", caller.Vessel, "err", err)
+		moduleapi.WriteError(w, http.StatusInternalServerError, "internal", "failed to read the restore")
+	case src.SourceVessel == "":
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.Header().Set("Content-Type", "application/gzip")
+		open := func() (io.ReadCloser, error) { return a.store.Open(r.Context(), snapshotKey(src.SourceVessel)) }
+		switch {
+		case whole && src.SourceVessel == caller.Vessel:
+			if err := seedOverrides(r.Context(), a.store, a.cluster, caller.Vessel); err != nil {
+				slog.WarnContext(r.Context(), "transcripts: restore per-chat models", "vessel", caller.Vessel, "err", err)
+			}
+			w.Header().Set(RestoreScopeHeader, RestoreScopeVessel)
+			err = copySnapshot(open, w)
+		case whole:
+			w.Header().Set(RestoreScopeHeader, RestoreScopeVessel)
+			err = filterFork(open, a.agents.TranscriptStores(), w)
+		default:
+			w.Header().Set(RestoreSessionHeader, src.SessionKey)
+			err = filterSnapshot(open, src.SessionKey, a.chatFiles(r.Context(), src.SourceVessel), w)
+		}
+		if err != nil {
+			slog.WarnContext(r.Context(), "transcripts: stream the restore", "vessel", caller.Vessel, "err", err)
+		}
+		slog.InfoContext(r.Context(), "transcripts: restore served", "vessel", caller.Vessel,
+			"from", src.SourceVessel, "whole", whole)
+	}
+}
+
+// restoreSource prefers the caller's own snapshot: only the same vessel comes back under its name, so a
+// first boot that finds it lost its disk or was resumed, and a restore mark names only the chat it forked.
+func (a *agentAPI) restoreSource(r *http.Request, vessel string) (restoreMark, bool, error) {
+	if _, err := a.store.Attrs(r.Context(), snapshotKey(vessel)); err == nil {
+		return restoreMark{SourceVessel: vessel}, true, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return restoreMark{}, false, err
+	}
+	mark, found, err := readMark(r, a.store, vessel)
+	if err != nil || !found {
+		return restoreMark{}, false, err
+	}
+	if _, err := a.store.Attrs(r.Context(), snapshotKey(mark.SourceVessel)); errors.Is(err, ErrNotFound) {
+		return restoreMark{}, false, nil
+	} else if err != nil {
+		return restoreMark{}, false, err
+	}
+	if mark.Whole {
+		ids, err := a.chats.VesselChats(r.Context(), mark.SourceVessel)
+		if err != nil {
+			return restoreMark{}, false, err
+		}
+		if !slices.Equal(ids, []string{mark.ChatID}) {
+			slog.WarnContext(r.Context(), "transcripts: a whole fork's source hosts another chat now",
+				"vessel", vessel, "from", mark.SourceVessel)
+			return restoreMark{}, false, nil
+		}
+	}
+	return mark, mark.Whole, nil
+}
+
+func copySnapshot(open func() (io.ReadCloser, error), w io.Writer) error {
+	rc, err := open()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	_, err = io.Copy(w, rc)
+	return err
+}
+
+func readMark(r *http.Request, store Store, vessel string) (restoreMark, bool, error) {
+	rc, err := openIfExists(r.Context(), store, restoreKey(vessel))
+	if errors.Is(err, ErrNotFound) {
+		return restoreMark{}, false, nil
+	}
+	if err != nil {
+		return restoreMark{}, false, err
+	}
+	defer func() { _ = rc.Close() }()
+	var m restoreMark
+	if err := json.NewDecoder(io.LimitReader(rc, 4096)).Decode(&m); err != nil {
+		return restoreMark{}, false, err
+	}
+	return m, m.SourceVessel != "", nil
+}
+
+// chatFiles is what the harness the source vessel ran keeps of one of its chats; nil keeps only its pane entry.
+func (a *agentAPI) chatFiles(ctx context.Context, vessel string) func(sessionKey, transcript string) func(string) bool {
+	rec, recorded, err := readAgent(ctx, a.store, vessel)
+	if err == nil && !recorded {
+		var obj Object
+		if obj, err = a.store.Attrs(ctx, snapshotKey(vessel)); err == nil {
+			rec.Harness = snapshotHarness(obj)
+		}
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "transcripts: read the forked vessel's agent", "vessel", vessel, "err", err)
+		return nil
+	}
+	h, _ := a.agents.Harness(rec.Harness)
+	return h.ChatFiles
+}

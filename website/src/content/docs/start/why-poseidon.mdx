@@ -1,0 +1,68 @@
+---
+title: What Poseidon Is & Who It's For
+description: What Poseidon Core does, how it differs from local coding agents and generic sandboxes, and who should—or should not—run it.
+sources:
+  - README.md
+  - SECURITY.md
+  - gateway/modules/all/core.go
+  - examples/org/image/Dockerfile
+  - helm/poseidon/values-quickstart.yaml
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Poseidon** is an MIT-licensed, Kubernetes-native orchestrator for engineering agents. You start a session from the web dashboard, and Poseidon creates a **vessel**—an isolated Kubernetes pod with a persistent volume, your organization's rules and skills, a Docker-in-Docker sidecar (omitted on restricted profiles), and a live browser terminal. The agent clones your repositories, builds, runs tests, and opens a draft pull request as the engineer who asked.
+
+## How Poseidon compares
+
+Poseidon is not a new LLM or an IDE plugin. It is the **self-hosted team control plane** that runs coding agent CLIs on your own Kubernetes with real identity, shared org context, and human approval gates.
+
+| Category & examples | What it's best at | Where Poseidon is different |
+| --- | --- | --- |
+| **Local agent control planes & CLIs** *(e.g. T3 Code, Claude Code, Codex CLI, OpenCode)* | Fast local orchestration on your own machine—for example, local control planes like T3 Code provide a unified desktop/web/mobile UI over git worktrees and multiple BYO agent CLIs with zero cluster ops. | Everything stays tied to your host machine (stops when your laptop sleeps, shares host Docker/credentials, no team OIDC or central governance). Poseidon **runs those same CLIs inside isolated Kubernetes pods** in your VPC with per-task Docker-in-Docker, persistent PVCs that sleep at 0 CPU, versioned org packs, multi-repo fleets, and approval-gated write runs. |
+| **AI IDEs & copilots** *(Cursor, Windsurf, GitHub Copilot)* | Synchronous, keystroke-level editing and inline chat inside your editor. | Built for **asynchronous, multi-step tasks**—cloning repos, running Docker Compose integration tests, opening draft PRs, or splitting work across a multi-repo fleet while you focus elsewhere. |
+| **Hosted SaaS agents** *(Devin, Claude Code on the web, Codex Cloud)* | Turnkey cloud agents on vendor-managed infrastructure with zero cluster ops. | **Self-hosted on your own Kubernetes** inside your VPC—reaching private registries, internal services, and custom org toolchains with OIDC auth and approval-gated write runs, without handing infra access to a third-party SaaS. |
+| **Cloud dev environments** *(Coder, GitHub Codespaces, Gitpod)* | Provisioning remote workspaces for **humans** to code in via SSH or a browser IDE. | Built **agent-first**: reliable prompt delivery across sleep/wake, turn-end transcript archiving & restore, layered skill/rule/MCP packs, OAuth MCP write-gating, fleet decomposition, and approval-gated write runs. |
+| **Agent sandboxes** *(E2B, Daytona, Modal, agent-sandbox)* | Low-level ephemeral containers or microVMs for building custom agent infrastructure. | A **complete team control plane** on Kubernetes—shipping the chat-first dashboard, browser terminal (`ttyd`), OIDC roles, server-side GitHub PR attribution, packs, and human approval workflows out of the box. |
+
+## Who Poseidon is meant for
+
+Poseidon is built for **engineering teams** that want centrally operated, auditable agent workspaces:
+
+- **Teams already running Kubernetes** with an OIDC identity provider, PostgreSQL, and GitHub repositories.
+- **Platform and security teams** who want agents to share one versioned set of org rules, skills, and MCP servers—while keeping clear user attribution, audit trails, and read-only default credentials.
+- **Engineers juggling multi-repo or long-running work** who want to kick off tasks from a browser (even on a phone), let idle pods sleep without losing workspace state, and inspect or steer live sessions in a web terminal.
+
+## Who it is NOT meant for
+
+- **Solo developers who want a faster loop on their laptop:** If you sit at your machine while the agent works, a local tool (e.g. T3 Code) or Claude Code, Codex or OpenCode run directly is less to operate and quicker to start. If you want agents that keep working with the laptop closed, chats started from a phone, and draft pull requests waiting in the morning, and you already run a small cluster such as k3s, see [Run It for Yourself](../../self-host/solo-homelab/).
+- **Teams without Kubernetes operational familiarity:** Self-hosting requires managing Helm releases, Ingress + wildcard TLS, persistent volumes, and node-pool isolation.
+- **Teams on a code host other than GitHub, without a module of their own:** Core ships a GitHub provider. GitLab, Forgejo or another host needs a [provider module](../../extend/extending-poseidon/) you build.
+- **Untrusted public multi-tenant SaaS:** Poseidon is built for internal engineering teams. Agents run with tool permissions bypassed inside each pod so they can build and test unattended.
+- **Teams that want to drive agents from scripts over a public API:** Sessions start from the dashboard, from GitHub events, or from a module you compile in ([Automating Poseidon](../../extend/extending-poseidon/#automating-poseidon)).
+
+<Aside type="tip" title="Before your security review">
+  Read [What a compromised vessel can do by default](../../reference/security-and-architecture/#what-a-compromised-vessel-can-do-by-default): it lists every security default next to the setting that tightens it.
+</Aside>
+
+## Three ways to run Poseidon
+
+| | Try it locally | Run it for yourself | Deploy for your team |
+| --- | --- | --- | --- |
+| **For** | One person evaluating Poseidon | One person keeping it always on | A platform team running it for engineers |
+| **Runs on** | `kind`, `minikube`, or Docker Desktop | k3s or another small cluster you keep running | Your Kubernetes cluster, behind your identity provider |
+| **You bring** | Docker, Helm, a local cluster, a Claude credential | The same, plus a private network for your phone and optionally a GitHub App | PostgreSQL, OIDC, Envoy Gateway with wildcard DNS and TLS, a private org image, optional blob storage |
+| **Time** | About 5 minutes | The quickstart plus one extra values file | Depends on which cluster add-ons you already run |
+| **Start** | [Quickstart: Try Poseidon Locally](../quickstart/) | [Run It for Yourself](../../self-host/solo-homelab/) | [Deploy for Your Team](../../self-host/kubernetes-helm/) |
+
+## What ships in `poseidon-core` vs. out-of-tree extensions
+
+Poseidon is a **modular monolith**. Core ships the gateway, operator, React dashboard, vessel runtime, Helm chart, and a focused set of compiled-in feature modules:
+
+- **Compiled into `poseidon-core`:** `browser`, `claude`, `dump`, `github`, `mcp`, `memory`, `openrouter`, `splits`, `threads`, `transcripts`, and `write-runs` (all opt-in via Helm; `modules.preset: core` enables `dump` and `transcripts`).
+- **Agent harnesses:** Enable `modules.claude.enabled: true` to run **Claude Code** from your org image (the quickstart and the team deployment both do), or `modules.openrouter.enabled: true` with `gateway.defaultHarness: opencode` to run the MIT-licensed **OpenCode** CLI on OpenRouter or a self-hosted OpenAI-compatible endpoint, with no image build. Other harnesses, such as Codex, are [out-of-tree modules](../../concepts/harnesses-and-modules/).
+- **Out-of-tree extensions:** VCS providers for hosts other than GitHub, chat-platform integrations, custom workflow UIs, and additional agent providers live outside `poseidon-core` and compile cleanly against `pkg/moduleapi` and `@poseidon/dashboard`.
+
+<Aside type="note">
+  With a VCS provider module installed, agents open draft pull requests as you and core tracks the PRs they report. Wake-ups when a reviewer comments come from the provider module: on GitHub, from its webhook or, without one, its poll.
+</Aside>

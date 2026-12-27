@@ -1,0 +1,10 @@
+{
+  "apiVersion": 2,
+  "id": "fixture",
+  "path": ["bin"],
+  "env": {"FIXTURE_GREETING": "from the module", "FIXTURE_HOME": "${MODULE}"},
+  "mcp": ["mcp/fixture.yaml"],
+  "hooks": "hooks/settings.json",
+  "packs": "packs",
+  "harnesses": "harnesses"
+}

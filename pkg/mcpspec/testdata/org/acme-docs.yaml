@@ -1,0 +1,3 @@
+url: https://mcp.acme-docs.example/mcp
+headers: {Authorization: "Bearer ${ACME_DOCS_API_KEY}"}
+requires: [ACME_DOCS_API_KEY]

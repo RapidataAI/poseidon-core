@@ -1,0 +1,14 @@
+# Gitleaks' default rules, minus the fake keys tests use and Go pseudo-versions (apidiff's pin).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "test fixtures"
+regexes = [
+  '''^sk-or-v1-0123456789abcdef0123456789abcdef$''',
+  '''^sk-ant-oat01-abc123def456$''',
+  '''^Octocat=ghs_b$''',
+  '''^v0\.0\.0-[0-9]{14}-[0-9a-f]{12}$''',
+  '''^8f742231b10e8888abcd99yyyzzz85a5$''',
+  '''^-----BEGIN RSA PRIVATE KEY-----\\nMIIEowIBAAKCAQEA\\nabc\\n-----END RSA PRIVATE KEY-----",\n\t+want: "-----BEGIN RSA PRIVATE KEY-----$''',
+]

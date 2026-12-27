@@ -1,0 +1,78 @@
+containers:
+- command:
+  - /opt/poseidon/bin/entrypoint.sh
+  env:
+  - name: POSEIDON_BIN
+    value: /opt/poseidon/bin
+  - name: POSEIDON_MODULES
+    value: browser,fixture
+  image: org
+  name: agent
+  resources: {}
+  volumeMounts:
+  - mountPath: /opt/poseidon
+    name: poseidon-platform
+    readOnly: true
+  - mountPath: /opt/poseidon-modules
+    name: poseidon-modules
+    readOnly: true
+- image: docker
+  name: dind
+  resources: {}
+initContainers:
+- command:
+  - /bin/poseidon-init
+  - copy-platform
+  - /platform
+  image: reg/poseidon-platform:v1
+  name: poseidon-platform
+  resources: {}
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+  volumeMounts:
+  - mountPath: /platform
+    name: poseidon-platform
+- command:
+  - /.poseidon-platform/bin/poseidon-init
+  - copy-platform
+  - /.poseidon-modules/browser
+  image: reg/poseidon-module-browser:v1
+  name: poseidon-module-browser
+  resources: {}
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+  volumeMounts:
+  - mountPath: /.poseidon-platform
+    name: poseidon-platform
+    readOnly: true
+  - mountPath: /.poseidon-modules
+    name: poseidon-modules
+- command:
+  - /.poseidon-platform/bin/poseidon-init
+  - copy-platform
+  - /.poseidon-modules/fixture
+  image: reg/poseidon-module-fixture:v1
+  name: poseidon-module-fixture
+  resources: {}
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
+  volumeMounts:
+  - mountPath: /.poseidon-platform
+    name: poseidon-platform
+    readOnly: true
+  - mountPath: /.poseidon-modules
+    name: poseidon-modules
+volumes:
+- emptyDir: {}
+  name: poseidon-platform
+- emptyDir: {}
+  name: poseidon-modules

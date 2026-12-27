@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# fixture-cli: the reference harness's fake agent CLI. Its conversation per workdir lives on the PVC.
+#   fixture-cli deliver <workdir> <entry id> [final]   the prompt on stdin: one turn, told to poseidon-event
+#   fixture-cli chat <workdir>                         the pane: the conversation so far, then each new turn
+set -uo pipefail
+
+log() { printf '%s/.fixture/%s.log' "${DATA_DIR:-/data}" "$(printf '%s' "$1" | md5sum | cut -d' ' -f1)"; }
+event() { "${POSEIDON_BIN:-/opt/poseidon/bin}"/poseidon-event "$1"; }
+
+case "${1:-}" in
+  deliver)
+    wd="$2" conv="$(log "$2")"
+    prompt="$(cat)"
+    mkdir -p "$(dirname "$conv")" || exit 1
+    jq -nc --arg p "$prompt" --arg cwd "$wd" '{prompt: $p, cwd: $cwd}' | POSEIDON_WORKDIR="$wd" event turn.started
+    printf '> %s\n' "$prompt" >>"$conv" || exit 1
+    reply="fixture heard: $prompt"
+    printf '%s\n' "$reply" >>"$conv"
+    jq -nc --arg t "$reply" --arg cwd "$wd" '{text: $t, reason: "completed", cwd: $cwd}' | POSEIDON_WORKDIR="$wd" event turn.ended
+    ;;
+  chat)
+    conv="$(log "$2")"
+    mkdir -p "$(dirname "$conv")" && touch "$conv"
+    exec tail -n +1 -F "$conv"
+    ;;
+  *)
+    echo "usage: fixture-cli deliver <workdir> <id> [final] | chat <workdir>" >&2
+    exit 2
+    ;;
+esac

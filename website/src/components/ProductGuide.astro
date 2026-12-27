@@ -1,0 +1,691 @@
+---
+import { getImage } from 'astro:assets';
+import AgentPrompt from './AgentPrompt.astro';
+import { localPrompt, teamPrompt } from './setupPrompts';
+import fleetArt from '../assets/fleet.webp';
+import compassArt from '../assets/compass.webp';
+const fleet = await getImage({ src: fleetArt, format: 'webp', quality: 88, width: 2048 });
+const compass = await getImage({ src: compassArt, format: 'webp', quality: 88, width: 1400 });
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const columns = ['Poseidon', 'Local agents', 'Hosted agents', 'Cloud workspaces'];
+const rows = [
+  [
+    'Where it runs',
+    'Your Kubernetes cluster',
+    'Your machine',
+    'Provider infrastructure',
+    'A remote development host',
+  ],
+  [
+    'Isolation',
+    'One pod and disk per task, with optional Docker',
+    'Host tools or a local sandbox',
+    'Managed task sandbox',
+    'A container or VM per workspace',
+  ],
+  [
+    'Laptop closed',
+    'Work continues. Idle pods sleep and keep their disk.',
+    'Work pauses when the host sleeps.',
+    'Remote jobs continue within service limits.',
+    'Workspace timeout rules apply.',
+  ],
+  [
+    'Team access',
+    'OIDC roles and versioned packs',
+    'Local credentials and repo instructions',
+    'Provider accounts and integrations',
+    'Workspace policies and templates',
+  ],
+  [
+    'Writes and fleets',
+    'Reviewed scripts and coordinated pull requests',
+    'CLI permissions and local scripts',
+    'Service-specific approvals and task runners',
+    'Your own automation and access rules',
+  ],
+  [
+    'Agents and licensing',
+    'MIT core with pluggable agent CLIs',
+    'Your choice of CLI and license',
+    'Provider catalog and terms',
+    'Install your tools under the workspace license',
+  ],
+];
+const rollout = [
+  ['Billing', 'PR #18', 'Add EUR prices', 'Merged'],
+  ['API', 'PR #42', 'Expose currency on orders', 'In review'],
+  ['Reporting', 'PR #31', 'Group revenue by currency', 'Testing'],
+  ['SDK', 'PR #23', 'Read the new API field', 'Needs API #42'],
+  ['Web', 'PR #56', 'Show EUR at checkout', 'Needs SDK #23'],
+];
+const guides = [
+  [
+    'Start',
+    ['Why Poseidon', 'start/why-poseidon'],
+    ['How it works', 'start/how-it-works'],
+    ['Try it locally', 'start/quickstart'],
+  ],
+  [
+    'Guides',
+    ['A day with Poseidon', 'guides/from-prompt-to-pr/#a-day-with-poseidon'],
+    ['From prompt to PR', 'guides/from-prompt-to-pr'],
+    ['Packs, runs & fleets', 'guides/packs-runs-and-fleets'],
+  ],
+  [
+    'Deploy',
+    ['Kubernetes & Helm', 'self-host/kubernetes-helm'],
+    ['Run it for yourself', 'self-host/solo-homelab'],
+    ['Organization image', 'self-host/org-image'],
+  ],
+  [
+    'Reference',
+    ['Extending Poseidon', 'extend/extending-poseidon'],
+    ['Security & architecture', 'reference/security-and-architecture'],
+    ['Security defaults', 'reference/security-and-architecture/#what-a-compromised-vessel-can-do-by-default'],
+  ],
+] as const;
+---
+
+<div style={{ '--fleet': 'url(' + fleet.src + ')', '--compass': 'url(' + compass.src + ')' }}>
+  <section id="team">
+    <div class="rule">Team operations</div>
+    <div class="spread">
+      <div class="fleet" aria-hidden="true"></div>
+      <div>
+        <h2>
+          One request, <em>five repositories.</em>
+        </h2>
+        <p class="quote">“We already support dollars. Can we add euros?”</p>
+        <p>
+          A lead agent splits the work across a fleet. Each agent gets its own workspace, branch and
+          draft PR. The lead tracks what can ship together and what has to wait.
+        </p>
+        <div class="ledger">
+          <strong>Rollout across five repositories</strong>
+          <ol>
+            {rollout.map(([repo, pr, job, state]) => (
+              <li>
+                <div>
+                  <b>{repo}</b> <small>{pr}</small>
+                  <span>{job}</span>
+                </div>
+                <small>{state}</small>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <p>
+          Reporting can run tests while you review the API. Merge the API change first, then the SDK,
+          then the storefront.
+        </p>
+        <a href={base + 'concepts/fleets-and-splits/'}>Explore fleets and splits →</a>
+      </div>
+    </div>
+    <div class="pair">
+      <article>
+        <h3>
+          What needs <em>your approval?</em>
+        </h3>
+        <p>
+          The checkout fix is live. Some orders succeeded, but customers missed their confirmations. Can
+          the agent resend just those emails?
+        </p>
+        <div class="slip">
+          <strong>Write run awaiting approval</strong>
+          <dl>
+            <dt>Dry run</dt>
+            <dd>12 orders checked</dd>
+            <dt>Skip</dt>
+            <dd>3 already notified</dd>
+            <dt>Proposed</dt>
+            <dd>9 confirmation emails</dd>
+            <dt>Payments</dt>
+            <dd>No retries or charges</dd>
+          </dl>
+        </div>
+        <details>
+          <summary>Review the proposed operation</summary>
+          <p>
+            With read-only production credentials, the agent can inspect delivery logs. To send email, it
+            proposes a write run. You review the exact script and its nine order IDs before approving.
+          </p>
+          <div class="sample">
+            <strong>Example script · Orders 401–409</strong>
+            <pre>{`for order in range(401, 410):
+    if missing_receipt(order):
+        send_receipt(
+            order,
+            key=f"receipt-{order}"
+        )`}</pre>
+          </div>
+          <p>
+            The script checks each order again and uses the order ID as a deduplication key. An isolated
+            runner verifies the approved script, runs it at most once and records the result.
+          </p>
+          <a href={base + 'concepts/write-runs/'}>Follow a write run →</a>
+        </details>
+      </article>
+      <article>
+        <h3>
+          Teach it <em>once.</em>
+        </h3>
+        <p>
+          The prompt never mentioned checkout. Your team’s shared skill told the agent how to find
+          the most frequent new error in the logs.
+        </p>
+        <div class="slip">
+          <strong>error-triage in the organization pack</strong>
+          <dl>
+            <dt>01 · Write</dt>
+            <dd>Record the steps in SKILL.md</dd>
+            <dt>02 · Share</dt>
+            <dd>Publish the pack version</dd>
+            <dt>03 · Start</dt>
+            <dd>New vessels load that version</dd>
+          </dl>
+        </div>
+        <details>
+          <summary>What happens to work in progress?</summary>
+          <p>
+            Each vessel loads a pinned snapshot at startup. Publishing a new skill leaves running tasks
+            on their existing instructions. Keep tools like compilers in the organization image and
+            procedures in the pack.
+          </p>
+          <a href={base + 'concepts/packs-and-context/'}>See how packs combine →</a>
+        </details>
+      </article>
+    </div>
+  </section>
+  <section id="comparison">
+    <div class="rule">Comparison</div>
+    <h2>
+      Why not just run <em>Claude Code?</em>
+    </h2>
+    <p>
+      For a single task on your laptop, a local CLI may be all you need. Poseidon can run that same CLI
+      on your cluster, where agents can reach private services, follow shared rules and keep working when
+      you close your laptop.
+    </p>
+    <span class="hint">Scroll across to compare all four setups →</span>
+    <div class="scroll" tabindex="0" role="region" aria-label="Compare agent environments">
+      <table aria-label="Typical agent setups">
+        <thead>
+          <tr>
+            <th scope="col">Setup</th>
+            {columns.map((name) => (
+              <th scope="col">{name}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([topic, ...cells]) => (
+            <tr>
+              <th scope="row">{topic}</th>
+              {cells.map((cell) => (
+                <td>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <a href={base + 'concepts/harnesses-and-modules/'}>Check supported agents and modules →</a>
+  </section>
+  <section id="deployment">
+    <div class="rule">Deployment</div>
+    <div class="closing">
+      <div>
+        <h2>
+          Launch your <em>first vessel.</em>
+        </h2>
+        <div class="setup">
+          <fieldset>
+            <legend>Choose where to run Poseidon</legend>
+            <div class="destinations">
+              <label>
+                <input type="radio" name="install" value="local" checked />
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="16" rx="2" />
+                  <path d="m6 9 3 3-3 3m6 0h5" />
+                </svg>
+                Try locally
+              </label>
+              <label>
+                <input type="radio" name="install" value="team" />
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m12 2 4 2.25v4.5L12 11 8 8.75v-4.5zM6 13l4 2.25v4.5L6 22l-4-2.25v-4.5zM18 13l4 2.25v4.5L18 22l-4-2.25v-4.5zM12 11v2l-2 2.25M12 13l2 2.25" />
+                </svg>
+                Deploy for a team
+              </label>
+            </div>
+          </fieldset>
+          <div class="local">
+            <p>
+              Try Poseidon on your machine. The setup skill checks Docker and Helm, then offers to create
+              a local Kubernetes cluster.
+            </p>
+            <AgentPrompt prompt={localPrompt} />
+            <a href={base + 'start/quickstart/'}>Follow the local quickstart →</a>
+          </div>
+          <div class="shared">
+            <p>
+              Install the Helm chart on your cluster, connect your identity provider and configure GitHub
+              access for your team.
+            </p>
+            <AgentPrompt prompt={teamPrompt} />
+            <a href={base + 'self-host/kubernetes-helm/'}>Read the Helm deployment guide →</a>
+          </div>
+        </div>
+      </div>
+      <div class="compass" aria-hidden="true"></div>
+    </div>
+    <nav aria-label="Documentation directory">
+      {guides.map(([title, ...links]) => (
+        <div>
+          <strong>{title}</strong>
+          {links.map(([label, path]) => (
+            <a href={base + path + (path.includes('#') ? '' : '/')}>{label} ↗</a>
+          ))}
+        </div>
+      ))}
+    </nav>
+  </section>
+</div>
+<style>
+  section {
+    padding: clamp(3rem, 6cqw, 8rem) var(--side);
+    scroll-margin-top: 5rem;
+  }
+  #team {
+    background: var(--ink);
+    color: var(--paper);
+    --red: #ffac77;
+  }
+  .rule,
+  strong,
+  b {
+    font:
+      500 clamp(11px, 0.88cqw, 16px) var(--sl-font-mono),
+      monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--red);
+  }
+  .rule {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 3cqw;
+  }
+  .rule:after {
+    content: '';
+    flex: 1;
+    border-top: 1px solid;
+    opacity: 0.5;
+  }
+  h2,
+  h3 {
+    font: 400 clamp(2.6rem, 4.7cqw, 6rem)/1 var(--display);
+    letter-spacing: -0.05em;
+    margin: 0;
+    color: inherit;
+  }
+  h3 {
+    font-size: clamp(2rem, 2.7cqw, 4rem);
+  }
+  em {
+    color: var(--red);
+  }
+  p,
+  li,
+  a,
+  summary {
+    font-size: clamp(1rem, 1.15cqw, 1.4rem);
+    line-height: 1.55;
+  }
+  p {
+    margin: 1em 0;
+    max-width: 72ch;
+  }
+  .spread,
+  .pair,
+  .closing,
+  nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6cqw;
+  }
+  .spread,
+  .closing {
+    align-items: center;
+  }
+  .fleet,
+  .compass {
+    background: var(--fleet) center/100% 100% no-repeat;
+    aspect-ratio: 1.5;
+    mix-blend-mode: screen;
+    filter: invert() sepia(0.75);
+  }
+  ol {
+    list-style: none;
+    padding: 0;
+  }
+  li,
+  .pair,
+  nav {
+    border-top: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  }
+  .quote {
+    font: 400 clamp(1.45rem, 2cqw, 2.7rem)/1.2 var(--display);
+    color: var(--red);
+  }
+  .ledger {
+    margin-top: 2rem;
+  }
+  li {
+    padding: 0.65em 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  li span {
+    display: block;
+    font-size: 0.92em;
+    opacity: 0.86;
+  }
+  li small {
+    font: 0.8rem var(--sl-font-mono);
+  }
+  li > small {
+    color: var(--red);
+    text-align: right;
+  }
+  li b {
+    font: inherit;
+    font-weight: 650;
+    letter-spacing: 0;
+    text-transform: none;
+    color: inherit;
+    margin-right: 0.45em;
+  }
+  article {
+    display: flex;
+    flex-direction: column;
+  }
+  .sample {
+    background: #051d2b;
+    padding: 1rem;
+    border-left: 2px solid var(--red);
+  }
+  .sample pre {
+    margin: 1rem 0 0;
+    font: clamp(.75rem, 1cqw, 1rem)/1.6 var(--sl-font-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .slip {
+    margin-top: auto;
+    padding: 1.2rem 0;
+    border-block: 1px solid #ffe9c956;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.7rem 1rem;
+    margin: 1.2rem 0 0;
+    line-height: 1.4;
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+  }
+  dt {
+    opacity: 0.8;
+  }
+  details {
+    margin-top: 1rem;
+  }
+  .setup {
+    --ps-accent: var(--red);
+    --ps-accent-ink: #fff7e9;
+    --ps-accent-soft: #fff7e96b;
+    --ps-accent-border: #bd36145c;
+    --ps-text: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  .closing > div,
+  fieldset {
+    min-width: 0;
+  }
+  fieldset {
+    padding: 0;
+    border: 0;
+    margin: 1.8rem 0 0;
+  }
+  legend {
+    font: 0.8rem var(--sl-font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    margin-bottom: 1rem;
+  }
+  .destinations {
+    display: inline-flex;
+    max-width: 100%;
+    border: 1px solid var(--ink);
+    border-radius: 5px;
+    padding: 3px;
+  }
+  label {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.65rem;
+    min-height: 46px;
+    padding: 0.5rem 1.2rem;
+    border-radius: 3px;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  label svg {
+    width: 1.25rem;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  label:hover {
+    background: #092b4010;
+  }
+  label:has(:checked) {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  label:has(:focus-visible) {
+    outline: 2px solid var(--red);
+    outline-offset: 2px;
+  }
+  @media (max-width: 31rem) {
+    .destinations {
+      display: flex;
+    }
+    label {
+      flex: auto;
+      gap: 0.35rem;
+      padding-inline: 0.3rem;
+      font-size: clamp(0.8rem, 3.7vw, 1rem);
+    }
+    label svg {
+      width: 1rem;
+    }
+  }
+  @media (forced-colors: active) {
+    label:has(:checked) {
+      outline: 2px solid Highlight;
+      outline-offset: -3px;
+    }
+  }
+  .setup:has([value='local']:checked) .shared,
+  .setup:has([value='team']:checked) .local {
+    display: none;
+  }
+  .pair {
+    align-items: start;
+    margin-top: 5cqw;
+    padding-top: 3cqw;
+  }
+  a,
+  summary {
+    color: var(--red);
+    cursor: pointer;
+    text-decoration: none;
+  }
+  a:hover,
+  summary:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+  }
+  .hint {
+    display: none;
+  }
+  @media (max-width: 934px) {
+    .hint {
+      display: block;
+      color: var(--red);
+      font-size: 0.9rem;
+    }
+    .hint + .scroll {
+      margin-top: 0.75rem;
+    }
+  }
+  .scroll {
+    overflow: auto;
+    margin: 2.5rem 0 1rem;
+  }
+  table {
+    width: 100%;
+    min-width: 860px;
+    border-spacing: 0;
+    table-layout: fixed;
+    text-align: left;
+    font-size: clamp(0.93rem, 1.05cqw, 1.25rem);
+    line-height: 1.45;
+    border-block: 1px solid;
+  }
+  #comparison tr > :is(td, th) {
+    padding: 1rem clamp(0.75rem, 1.15cqw, 1.5rem);
+    vertical-align: top;
+  }
+  tbody :is(td, th) {
+    border-top: 1px solid #092b4044;
+  }
+  tr > :first-child {
+    position: sticky;
+    left: 0;
+    background: var(--paper);
+    width: 15%;
+  }
+  tr > :nth-child(2) {
+    background: #bd361411;
+    color: #852709;
+  }
+  #comparison thead tr > th {
+    font: 400 clamp(1.35rem, 1.8cqw, 2.4rem) var(--display);
+    padding-block: 0.7em;
+  }
+  #deployment {
+    padding-top: 1rem;
+  }
+  .closing {
+    grid-template-columns: 2fr 1fr;
+  }
+  .compass {
+    background-image: var(--compass);
+    filter: none;
+    mix-blend-mode: multiply;
+  }
+  nav {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 2rem;
+    padding-top: 2rem;
+    margin-top: 3cqw;
+  }
+  nav a {
+    display: block;
+    color: inherit;
+    margin-top: 0.65em;
+  }
+  @media (max-width: 850px) {
+    .spread,
+    .pair {
+      grid-template-columns: 1fr;
+    }
+    .fleet {
+      width: min(90%, 420px);
+      justify-self: center;
+    }
+    .pair {
+      margin-top: 2rem;
+      padding-top: 2rem;
+    }
+    nav {
+      grid-template-columns: 1fr 1fr;
+    }
+    .rule {
+      margin-bottom: 2rem;
+    }
+    .closing {
+      grid-template-columns: 1fr;
+    }
+    .compass {
+      display: none;
+    }
+  }
+  @media (max-width: 500px) {
+    nav {
+      grid-template-columns: 1fr;
+    }
+    table {
+      min-width: 780px;
+    }
+    tr > :first-child {
+      width: 110px;
+    }
+    #comparison tr > :is(td, th) {
+      padding: 0.75rem;
+    }
+  }
+  .rule,
+  strong,
+  legend {
+    font: 500 clamp(13px, 0.95vw, 16px)/1.4 var(--sl-font);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .rule:after {
+    visibility: hidden;
+  }
+  em {
+    font-style: normal;
+    color: inherit;
+  }
+  #comparison thead tr > th {
+    font: 700 14px/1.3 var(--sl-font);
+    text-transform: none;
+    letter-spacing: 0;
+    vertical-align: bottom;
+  }
+</style>

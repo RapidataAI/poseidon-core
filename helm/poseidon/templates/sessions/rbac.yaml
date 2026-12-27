@@ -1,0 +1,119 @@
+{{/*
+Vessels get no Role on Vessel CRs: those hold every user's prompts. An agent reads
+its owner's own vessels through the gateway's GET /agent/vessels.
+*/}}
+{{- if .Values.vesselRBAC.kubectlReadOnly }}
+{{/*
+Cluster-wide read-only kubectl access for vessel pods without pods/log, Secrets,
+pods/exec, or pods/portforward, so an agent cannot read control-plane or other
+users' pod logs. Opt-in via `vesselRBAC.kubectlReadOnly`.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "poseidon.namespace" . }}-poseidon-agent-view
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+rules:
+  - apiGroups: [""]
+    resources:
+      - configmaps
+      - endpoints
+      - events
+      - limitranges
+      - namespaces
+      - persistentvolumeclaims
+      - pods
+      - pods/status
+      - replicationcontrollers
+      - resourcequotas
+      - serviceaccounts
+      - services
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["controllerrevisions", "daemonsets", "deployments", "replicasets", "statefulsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs", "jobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "poseidon.namespace" . }}-poseidon-agent-readonly
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "poseidon.namespace" . }}-poseidon-agent-view
+subjects:
+  {{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
+  - kind: ServiceAccount
+    name: poseidon-agent
+    namespace: {{ . }}
+  {{- end }}
+---
+{{/*
+`view` skips CRDs: add Gateway API routing, GKE's networking CRDs and vesselRBAC.extraReadRules, read-only.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "poseidon.namespace" . }}-poseidon-agent-view-extra
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "gatewayclasses", "httproutes", "tlsroutes", "referencegrants", "backendtlspolicies"]
+    verbs: ["get", "list", "watch"]
+  {{- if include "poseidon.gkeIngress" . }}
+  - apiGroups: ["networking.gke.io"]
+    resources: ["servicenetworkendpointgroups", "healthcheckpolicies", "gcpbackendpolicies", "gcpgatewaypolicies", "lbpolicies", "managedcertificates", "frontendconfigs", "serviceattachments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cloud.google.com"]
+    resources: ["backendconfigs"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
+  {{- range .Values.vesselRBAC.extraReadRules }}
+  {{- if or (has "secrets" .resources) (has "*" .resources) (has "*" .apiGroups) }}
+  {{- fail "vesselRBAC.extraReadRules may not grant secrets or wildcards: every agent would read them" }}
+  {{- end }}
+  - apiGroups: {{ toJson .apiGroups }}
+    resources: {{ toJson .resources }}
+    verbs: ["get", "list", "watch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "poseidon.namespace" . }}-poseidon-agent-view-extra
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "poseidon.namespace" . }}-poseidon-agent-view-extra
+subjects:
+  {{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
+  - kind: ServiceAccount
+    name: poseidon-agent
+    namespace: {{ . }}
+  {{- end }}
+{{- end }}

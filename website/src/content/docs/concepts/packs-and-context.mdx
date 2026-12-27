@@ -1,0 +1,79 @@
+---
+title: Packs, Secrets, MCP & Memory
+description: How Poseidon layers platform, organization, and personal skills, rules, secrets, brokered MCP servers, and cross-session memory into every vessel.
+sources:
+  - docs/design/packs-and-context.md
+  - packs/platform/skills/manage-packs/SKILL.md
+  - packs/platform/skills/add-mcp-server/SKILL.md
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Every vessel boots with a deterministic workspace assembled from **packs**, **layered secrets**, **MCP servers**, and (optionally) **personal memory**.
+
+## Layered packs: platform → modules → org → user
+
+A **pack** is a versioned bundle of:
+- `rules/` — one always-loaded `rules.md` plus optional `paths:`-scoped rule files;
+- `skills/<name>/SKILL.md` — reusable procedures with YAML frontmatter (`name`, `description`, optional `requires`, `locked`, `listed`);
+- `mcp/<id>.yaml` — declarative MCP server definitions;
+- `profiles/<name>/` — restricted agent profile specs (`profile.yaml` + `AGENTS.md`) used by modules handling untrusted input;
+- `settings.json` — layer-scoped harness settings.
+
+Packs resolve in four layers, from broadest to most specific:
+
+| Layer | Where it lives | Who edits it |
+| --- | --- | --- |
+| **Platform** | Baked into the `poseidon-platform` image | `poseidon-core` releases |
+| **Modules** | Baked into the image; folded into platform only when enabled | Core or out-of-tree module authors |
+| **Organization** (`org/<org>`) | PostgreSQL pack store (**Settings › What sessions get**) | Admins directly; non-admin agents propose revisions |
+| **Personal** (`user/<local>`) | PostgreSQL pack store (**Settings › What sessions get › You**) | Each user (and their agents, with approval on sensitive paths) |
+
+<Aside type="note">
+  Organization and personal packs live **only in the gateway's PostgreSQL pack store**, never in `poseidon-core` git. Every team's shared skills and rules live in the organization pack.
+</Aside>
+
+### Snapshot pinning & governance
+
+- **Pinned at spawn:** When a vessel starts, the gateway resolves the latest live revisions of the org and owner packs atomically and pins them onto the vessel's snapshot.
+- **Verified at boot:** At pod startup, `poseidon-init` downloads one gzipped bundle, verifies its `sha256` tree hash, caches it read-only on disk (so warm pods survive temporary gateway outages), links skills into the workspace, and installs rules for the active harness (`.claude/rules/` for Claude Code; `AGENTS.md` + `0-skills.md` for non-Claude harnesses).
+- **Overrides and locks:** User packs can shadow org skills unless the org marks a skill `locked: true`. Neither org nor user packs can shadow platform skills, though an org rule can use `replaces:` to override a named platform rule for deployment-specific guidance.
+- **Applying updates:** Running vessels keep their pinned snapshot until restarted (**Restart pod**), or refreshed in-session.
+- **Approval-gated pack edits:** Every change creates an immutable revision you can inspect and revert in Settings. Any agent edit touching `gateway.packs.approvalPaths` (default `["mcp/", "profiles/"]`), or any org-pack edit proposed by a non-admin's agent, lands as a **`proposed` revision** that no session loads until a person (or admin) approves it in chat or Inbox.
+
+<Aside type="caution" title="Cross-session persistence risk">
+  By default, an agent acting for a user can publish edits to that user's own `rules/` or `skills/` outside `gateway.packs.approvalPaths` immediately. A prompt-injected session could therefore write persistent instructions into future sessions. To require human approval for **all** agent pack edits, expand `gateway.packs.approvalPaths` in Helm to include `rules/` and `skills/`.
+</Aside>
+
+## Layered secrets (in memory only)
+
+Secrets are environment variables scoped per layer (**personal overrides organization**), stored in gateway-managed Kubernetes Secrets:
+
+- **Never persisted to disk:** At boot, `poseidon-init` fetches the vessel owner's resolved secrets and writes them to `/run/poseidon/env` on a memory-backed volume—never onto the persistent disk.
+- **Fresh on every boot:** Unlike packs, secrets are never pinned in a snapshot. Rotating a secret takes effect on the next boot or shell refresh.
+- **Separate run secrets:** Write runs can carry optional per-layer **run secrets** that never appear in normal agent sessions.
+
+## MCP servers & gateway-brokered OAuth
+
+Every MCP server is declared as a pack file `mcp/<id>.yaml`. `poseidon-init` renders the pinned set into each harness's native config using literal `${VAR}` references so no API key lands on disk.
+
+- **Minimal platform default:** `poseidon-core` ships **only Playwright MCP** (`@playwright/mcp`, headless Chromium) in the platform pack by default. Additional MCP servers belong in your org or user pack.
+- **Static bearer servers:** Configured directly in `mcp/<id>.yaml`; if the required credential env var is missing, the server is quietly omitted rather than breaking pod boot.
+- **OAuth-only MCP servers (`mcp` module):** Because vessels are headless and never run browser OAuth flows, enabling `modules.mcp.enabled: true` lets the gateway broker OAuth servers:
+  1. Users click **Connect** in **Settings › MCP servers**; rotating refresh tokens stay inside a gateway-only Secret no pod mounts.
+  2. The gateway proxies requests only to public addresses (SSRF-guarded) and binds each grant to the exact upstream URL the user approved.
+  3. **Read-only auto-forward, approval-gated writes:** The gateway fetches `tools/list` as the user and forwards tool calls automatically **only** when the upstream tool is annotated `readOnlyHint: true` (or explicitly listed in `tools.unheld`, such as saving a draft email). Any other write is held in PostgreSQL as a **change set**—bound to a `sha256` hash over every call and its arguments in order—until the account owner approves it in chat or Inbox.
+
+<Aside type="note" title="Trusting upstream tool annotations">
+  Auto-forwarding relies on the upstream MCP server accurately annotating read-only tools with `readOnlyHint: true`. Vet third-party MCP servers before adding them to your org pack and use `tools.allow` prefixes to restrict exposed tools.
+</Aside>
+
+## Personal memory (`memory` module)
+
+Because vessels are ephemeral, local agent memory would vanish when a disk expires. Enabling `modules.memory.enabled: true` syncs personal memory across sessions:
+
+- Memory syncs with the gateway at boot, after turns, and during pod shutdown using a line-based **three-way merge**.
+- Memory is stored privately per user with full revision history and revert support in **Settings › You**.
+- Periodically, the `memory` module spawns a locked-down consolidation pass (no repos, web, or secrets) to tidy accumulated memory revisions without racing active chats.
+- That pass also nominates **lessons**: rules any colleague's agent would need. Once two people's agents learned the same one on their own, every session that runs a command it is about sees it beside the result. Those agents report whether it helped, and a lesson that is wrong, off topic or no longer useful leaves by itself. **Settings › You › Lessons** shows how each is doing; nobody has to approve anything.
+- **Security note:** Like personal `rules/` and `skills/`, personal memory is agent-writable across sessions without human approval. Review or revert revisions in **Settings › You**, or leave `modules.memory.enabled: false` in strict environments.

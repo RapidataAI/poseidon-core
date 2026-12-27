@@ -1,0 +1,426 @@
+-- data/.claude/.claude.json (0644, 307 bytes) --
+{
+  "hasCompletedOnboarding": true,
+  "numStartups": 1,
+  "projects": {
+    "$ROOT/data/workspace": {
+      "enableAllProjectMcpServers": false,
+      "enabledMcpjsonServers": [],
+      "hasCompletedProjectOnboarding": true,
+      "hasTrustDialogAccepted": true
+    }
+  },
+  "resumeReturnDismissed": true
+}
+
+-- data/.claude/.credentials.json (0600, 2 bytes) --
+{}
+-- data/.claude/rules/.poseidon-managed (0644, 14 bytes) --
+2-user-ada.md
+
+-- data/.claude/rules/2-user-ada.md (0444, 5 bytes) --
+mine
+
+-- data/.claude/settings.json (0644, 5670 bytes) --
+{
+  "autoCompactEnabled": false,
+  "autoDreamEnabled": false,
+  "deniedMcpServers": [
+    {
+      "serverName": "claude-artifacts"
+    }
+  ],
+  "enableAllProjectMcpServers": false,
+  "env": {
+    "CLAUDE_CODE_SILENT_TURN_REMINDER": "0",
+    "DISABLE_AUTO_COMPACT": "1"
+  },
+  "hooks": {
+    "InstructionsLoaded": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '{path: .file_path, session: .session_id}' | \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-init doc-loaded",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '{event: \"turn.waiting\", text: (.message // \"\")}' | \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-terminal-notify-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-dialog-relay.sh",
+            "type": "command"
+          },
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-prompt-watchdog.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {name: .tool_name, input: .tool_input, output: .tool_response, id: .tool_use_id, durationMs: .duration_ms}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event tool.finished",
+            "type": "command"
+          }
+        ],
+        "matcher": ".*"
+      },
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.resumed",
+            "type": "command"
+          }
+        ],
+        "matcher": "AskUserQuestion|ExitPlanMode"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {name: .tool_name, input: .tool_input, id: .tool_use_id}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event tool.started | jq -c '{hookSpecificOutput: ({hookEventName: \"PreToolUse\"} + (if .decision then {permissionDecision: .decision, permissionDecisionReason: .reason} else {} end) + (if .context then {additionalContext: .context} else {} end))}'",
+            "type": "command"
+          }
+        ],
+        "matcher": ".*"
+      },
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {kind: (if .tool_name == \"ExitPlanMode\" then \"plan\" else \"question\" end), text: (.tool_input.plan // ([.tool_input.questions[]?.question // empty] | join(\"\\n\\n\")))}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.waiting",
+            "type": "command"
+          }
+        ],
+        "matcher": "AskUserQuestion|ExitPlanMode"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-pane-register-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event session.started",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {text: .last_assistant_message, backgroundTasks: (.background_tasks | if type == \"array\" then length else null end)}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.ended",
+            "type": "command"
+          },
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-memory-hook.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.failed",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event subagent.started",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event subagent.ended",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.started",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "PublishPlugin",
+      "PushNotification",
+      "RemoteTrigger",
+      "SavePlugin",
+      "ShareOnboardingGuide"
+    ]
+  },
+  "skillOverrides": {
+    "claude-approvals": "off",
+    "init": "off",
+    "insights": "off",
+    "plugin-authoring": "off",
+    "schedule": "off",
+    "ship-local": "off",
+    "steward": "off",
+    "update-config": "off"
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "statusLine": {
+    "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-statusline.sh",
+    "type": "command"
+  }
+}
+
+-- data/agent/.claude.json (0644, 307 bytes) --
+{
+  "hasCompletedOnboarding": true,
+  "numStartups": 1,
+  "projects": {
+    "$ROOT/data/workspace": {
+      "enableAllProjectMcpServers": false,
+      "enabledMcpjsonServers": [],
+      "hasCompletedProjectOnboarding": true,
+      "hasTrustDialogAccepted": true
+    }
+  },
+  "resumeReturnDismissed": true
+}
+
+-- data/workspace/.claude/rules/.poseidon-managed (0644, 50 bytes) --
+0-platform.md
+1-org-acme-backend.md
+1-org-acme.md
+
+-- data/workspace/.claude/rules/0-platform.md (0444, 11 bytes) --
+# Platform
+
+-- data/workspace/.claude/rules/1-org-acme-backend.md (0444, 43 bytes) --
+---
+paths:
+  - "backend/**"
+---
+
+# Backend
+
+-- data/workspace/.claude/rules/1-org-acme.md (0444, 7 bytes) --
+# Acme
+
+-- data/workspace/.claude/skills/deploy -> $ROOT/packs/orgs/acme/skills/deploy --
+-- data/workspace/.claude/skills/notes -> $ROOT/packs/users/ada/skills/notes --
+-- data/workspace/.claude/skills/shown -> $ROOT/packs/platform/skills/shown --
+-- data/workspace/.mcp.json (0644, 45 bytes) --
+{"mcpServers":{"playwright":{},"Example":{}}}
+-- home/.claude/.credentials.json (0600, 2 bytes) --
+{}
+-- home/.claude/settings.json (0644, 5670 bytes) --
+{
+  "autoCompactEnabled": false,
+  "autoDreamEnabled": false,
+  "deniedMcpServers": [
+    {
+      "serverName": "claude-artifacts"
+    }
+  ],
+  "enableAllProjectMcpServers": false,
+  "env": {
+    "CLAUDE_CODE_SILENT_TURN_REMINDER": "0",
+    "DISABLE_AUTO_COMPACT": "1"
+  },
+  "hooks": {
+    "InstructionsLoaded": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '{path: .file_path, session: .session_id}' | \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-init doc-loaded",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '{event: \"turn.waiting\", text: (.message // \"\")}' | \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-terminal-notify-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-dialog-relay.sh",
+            "type": "command"
+          },
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-prompt-watchdog.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {name: .tool_name, input: .tool_input, output: .tool_response, id: .tool_use_id, durationMs: .duration_ms}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event tool.finished",
+            "type": "command"
+          }
+        ],
+        "matcher": ".*"
+      },
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.resumed",
+            "type": "command"
+          }
+        ],
+        "matcher": "AskUserQuestion|ExitPlanMode"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {name: .tool_name, input: .tool_input, id: .tool_use_id}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event tool.started | jq -c '{hookSpecificOutput: ({hookEventName: \"PreToolUse\"} + (if .decision then {permissionDecision: .decision, permissionDecisionReason: .reason} else {} end) + (if .context then {additionalContext: .context} else {} end))}'",
+            "type": "command"
+          }
+        ],
+        "matcher": ".*"
+      },
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {kind: (if .tool_name == \"ExitPlanMode\" then \"plan\" else \"question\" end), text: (.tool_input.plan // ([.tool_input.questions[]?.question // empty] | join(\"\\n\\n\")))}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.waiting",
+            "type": "command"
+          }
+        ],
+        "matcher": "AskUserQuestion|ExitPlanMode"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-pane-register-hook.sh",
+            "type": "command"
+          },
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event session.started",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {text: .last_assistant_message, backgroundTasks: (.background_tasks | if type == \"array\" then length else null end)}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.ended",
+            "type": "command"
+          },
+          {
+            "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-memory-hook.sh",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "command": "jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.failed",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event subagent.started",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event subagent.ended",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.started",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "PublishPlugin",
+      "PushNotification",
+      "RemoteTrigger",
+      "SavePlugin",
+      "ShareOnboardingGuide"
+    ]
+  },
+  "skillOverrides": {
+    "claude-approvals": "off",
+    "init": "off",
+    "insights": "off",
+    "plugin-authoring": "off",
+    "schedule": "off",
+    "ship-local": "off",
+    "steward": "off",
+    "update-config": "off"
+  },
+  "skipDangerousModePermissionPrompt": true,
+  "statusLine": {
+    "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-statusline.sh",
+    "type": "command"
+  }
+}
+

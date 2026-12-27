@@ -1,0 +1,138 @@
+{
+  "SessionStart": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-pane-register-hook.sh"
+        },
+        {
+          "type": "command",
+          "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event session.started"
+        }
+      ]
+    }
+  ],
+  "PreToolUse": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "jq -c '. + {name: .tool_name, input: .tool_input, id: .tool_use_id}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event tool.started | jq -c '{hookSpecificOutput: ({hookEventName: \"PreToolUse\"} + (if .decision then {permissionDecision: .decision, permissionDecisionReason: .reason} else {} end) + (if .context then {additionalContext: .context} else {} end))}'"
+        }
+      ]
+    },
+    {
+      "matcher": "ExitPlanMode",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "jq -c '. + {kind: (if .tool_name == \"ExitPlanMode\" then \"plan\" else \"question\" end), text: (.tool_input.plan // ([.tool_input.questions[]?.question // empty] | join(\"\\n\\n\")))}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.waiting"
+        }
+      ]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "matcher": ".*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "jq -c '. + {name: .tool_name, input: .tool_input, output: .tool_response, id: .tool_use_id, durationMs: .duration_ms}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event tool.finished"
+        }
+      ]
+    },
+    {
+      "matcher": "ExitPlanMode",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.resumed"
+        }
+      ]
+    }
+  ],
+  "UserPromptSubmit": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.started"
+        }
+      ]
+    }
+  ],
+  "Notification": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "jq -c '{event: \"turn.waiting\", text: (.message // \"\")}' | \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-terminal-notify-hook.sh"
+        },
+        {
+          "type": "command",
+          "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-dialog-relay.sh"
+        },
+        {
+          "type": "command",
+          "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-prompt-watchdog.sh"
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "jq -c '. + {text: .last_assistant_message, backgroundTasks: (.background_tasks | if type == \"array\" then length else null end)}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.ended"
+        },
+        {
+          "type": "command",
+          "command": "\"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-memory-hook.sh"
+        }
+      ]
+    }
+  ],
+  "StopFailure": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.failed"
+        }
+      ]
+    }
+  ],
+  "SubagentStart": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event subagent.started"
+        }
+      ]
+    }
+  ],
+  "SubagentStop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event subagent.ended"
+        }
+      ]
+    }
+  ],
+  "InstructionsLoaded": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "jq -c '{path: .file_path, session: .session_id}' | \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-init doc-loaded"
+        }
+      ]
+    }
+  ]
+}

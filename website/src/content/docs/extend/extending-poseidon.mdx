@@ -1,0 +1,280 @@
+---
+title: Extending Poseidon
+description: How to customize Poseidon from least code to most code—org packs and skills, org image boot hooks, harness modules, out-of-tree Go + React feature modules, and automating session starts.
+sources:
+  - docs/design/packs-and-context.md
+  - docs/design/harness-contract.md
+  - docs/design/modules.md
+  - docs/adr/0006-a-deployment-builds-from-one-module-file.md
+  - docs/design/write-runs-providers.md
+  - pkg/moduleapi/moduleapi.go
+  - pkg/moduleapi/spawn.go
+  - pkg/moduleapi/authz.go
+  - pkg/harness/pane.go
+  - operator/run/run.go
+  - operator/cmd/main.go
+  - gateway/cmd/main.go
+  - gateway/modules/all/core.go
+  - gateway/modules/github/webhook/renovate.go
+  - helm/poseidon/values.yaml
+  - helm/poseidon/templates/gateway/deployment.yaml
+  - .github/workflows/tag.yml
+  - .github/workflows/release.yml
+  - CONTRIBUTING.md
+  - gateway/server/server.go
+  - pkg/moduletree/moduletree.go
+  - gateway/internal/db/featureviews_test.go
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Poseidon is structured so most teams never need to fork `poseidon-core`. Pick the lightest extension seam that solves your problem:
+
+| Need | Extension mechanism | Code required? |
+| --- | --- | --- |
+| Org rules, repo catalogs, procedures, MCP servers | **Org pack** (`Settings › What sessions get`) | None (Markdown & YAML) |
+| Custom compilers, CLIs, DB connectors, token refreshers | **Org image** (`FROM poseidon-os` + `/opt/org/init.d/*.sh`) | Dockerfile + shell |
+| A coding agent CLI core does not ship | **Harness module** (gateway module + operator adapter + harness directory) | Small Go module + shell scripts; you build your own gateway and operator images |
+| Chat bots, VCS webhooks, CI triggers, workflow UIs, write-run providers | **Out-of-tree feature module** (`pkg/moduleapi` + `@poseidon/dashboard`) | Go + React/TS |
+
+## Automating Poseidon
+
+There is no public HTTP API for scripts and no CLI. The dashboard API accepts only the browser session cookie from sign-in, and there are no personal API tokens. The `/agent/*` API answers only vessels, on a per-vessel token. A CI job or cron script reaches Poseidon through a module instead:
+
+| You want | Supported route |
+| --- | --- |
+| A failing CI check to reach the agent that opened the PR | Core's `github` module wakes that vessel with the result ([Connect GitHub](../../self-host/github/)). |
+| A session started when the checks of a PR from Renovate or another bot fail | The `github` module's Renovate triage, configured in its env ([Connect GitHub](../../self-host/github/)). |
+| A session started by your own CI, scheduler or ticket system | An **out-of-tree module** that receives a signed webhook on `Webhook()` (or runs a `Worker()` loop) and starts the vessel with `Spawner()`. |
+| A session started from a button in your own dashboard tab | The same module, with a `Dashboard()` route behind the signed-in user. |
+
+The module route is the one core's own modules use: the `github` module's Renovate triage and the `memory` module's nightly consolidation both start vessels through `Spawner()`. A minimal webhook trigger looks like this:
+
+```go
+package citrigger
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+
+	"github.com/RapidataAI/poseidon-core/pkg/moduleapi"
+)
+
+type Module struct{}
+
+func (Module) Manifest() moduleapi.Manifest {
+	return moduleapi.Manifest{
+		ID:     "ci-trigger",
+		Title:  "CI trigger",
+		Owners: []string{"@acme/platform"},
+		Paths:  moduleapi.Paths{Webhook: []string{"/webhook/ci-trigger"}},
+		Settings: []moduleapi.Setting{
+			{Env: "CI_TRIGGER_SECRET", Kind: moduleapi.SettingString, Secret: true},
+		},
+	}
+}
+
+func (Module) Provision(_ context.Context, h moduleapi.Host) error {
+	secret := []byte(h.Settings().String("CI_TRIGGER_SECRET"))
+	h.Webhook().HandleFunc("POST /webhook/ci-trigger", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		mac := hmac.New(sha256.New, secret)
+		mac.Write(body)
+		if err != nil || len(secret) == 0 ||
+			!hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(r.Header.Get("X-Signature"))) {
+			http.Error(w, "bad signature", http.StatusUnauthorized) // The webhook surface has no auth of its own.
+			return
+		}
+		var in struct{ Owner, Repo, Prompt string }
+		if err := json.Unmarshal(body, &in); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		owner, ok, err := h.Users().Lookup(r.Context(), in.Owner)
+		if err != nil || !ok {
+			http.Error(w, "unknown owner", http.StatusUnprocessableEntity)
+			return
+		}
+		spawned, err := h.Spawner().Spawn(r.Context(), moduleapi.SpawnRequest{
+			OwnerID: owner.ID,
+			Prompt:  in.Prompt,
+			Repos:   []moduleapi.SpawnRepo{{URL: in.Repo}},
+			Chat:    &moduleapi.SpawnChat{},
+		}, nil)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway) // A *SpawnError carries core's status, e.g. 428 without a credential.
+			return
+		}
+		_ = json.NewEncoder(w).Encode(spawned)
+	})
+	return nil
+}
+```
+
+Compile it into your gateway by adding its id to its repository's line in `poseidon.yaml` (see [Compile it into your deployment](#compile-it-into-your-deployment)), set `modules.ci-trigger.enabled: true` and its secret through `modules.ci-trigger.env` or `envFrom`, and, if the caller sits outside your network, turn on `ingress.external`, which publishes only `/webhook` and `/health`. The vessel runs as the owner you resolved, on that person's own credential, and its chat appears in their dashboard. If the trigger carries text from outside your organization, spawn it under a [restricted profile](#restricted-profiles-for-untrusted-input).
+
+## 1. Org packs, rules, and skills (no code)
+
+Every organization customizes Poseidon's everyday behavior through its versioned org pack in PostgreSQL (**Settings › What sessions get**):
+
+- **`rules/rules.md` and scoped rules:** Always-loaded org rules plus `paths:`-scoped files for specific directories. Use `replaces:` in frontmatter when an org rule should override a named platform rule.
+- **`skills/<name>/SKILL.md`:** Task-specific procedures loaded on demand. Frontmatter fields include `name`, `description`, optional `requires:` (gates installation on an enabled module or `exposures`), `locked: true` (prevents personal packs from shadowing it), and `listed: false` (hides from slash menus).
+- **`mcp/<id>.yaml`:** Static-bearer or OAuth-brokered MCP server definitions (`pkg/mcpspec`). Always reference secrets as `${ENV_VAR}` rather than inline values.
+
+## 2. Org image toolchains & boot hooks
+
+Add compilers, SDKs, and internal CLIs to your org Dockerfile under `/usr/local/bin` (see [Customize Your Org Image](../../self-host/org-image/)). Place executable startup scripts in `/opt/org/init.d/*.sh` to configure read-only connectors or export session variables via `$POSEIDON_ORG_ENV`.
+
+## 3. Adding a harness core does not ship
+
+Every harness is added the same way, Claude Code included, so a third-party agent CLI needs no change to core. It does need code in four places, all in your deployment repo ([harness contract](https://github.com/RapidataAI/poseidon-core/blob/main/docs/design/harness-contract.md)):
+
+| Piece | Where it goes | What it does |
+| --- | --- | --- |
+| Gateway module | `Manifest.Agents.Harnesses` and `Manifest.Harnesses` in a Go module compiled into your gateway | Claims the harness id (an unclaimed id fails with `400 invalid_harness`) and describes it: default model, provider pairing, fork and rewind support |
+| Operator adapter | `harness.Pane(...)` or `harness.Protocol(...)` from `pkg/harness`, returned by `New()` in the module's `operator/` package; `poseidon-build` generates the operator that installs it | Readiness, prompt delivery, confirmation against the PVC receipt, interrupt, kill. The operator validates every adapter at start and refuses to run with a missing mandatory capability |
+| Harness directory | `<id>/` with `harness.json`, optional `boot`, `render-mcp`, `render-settings`, `title`, `bin/`, shipped in your module's vessel image (`module.json` names it) or a custom platform build | How the pod boots the CLI, writes its MCP config and archives its transcripts |
+| CLI and wrapper | Your org image under `/usr/local/bin`, or the directory's `bin/` | The wrapper resumes each workdir's conversation, reads `.poseidon-model` / `.poseidon-effort`, writes the `-active` files, and runs the CLI with blocking question prompts off, so a question ends the turn |
+
+Roll out the operator adapter, the directory and the CLI before you enable the module: until the module is on, no spawn can name the harness. With `poseidon-build`, that means one deploy that compiles it in, then a second that sets `enabled: true`. [Harnesses & Feature Modules](../../concepts/harnesses-and-modules/#add-your-own-harness-pane-or-protocol) compares the pane and protocol styles and what each gets for free.
+
+## 4. Building an out-of-tree feature module
+
+Deployments that add integrations (chat platforms, VCS webhooks, workflow UIs, non-Claude agent modules, or custom `writerunsapi.Provider` capabilities) compile a deployment repository around `poseidon-core`'s public contracts—never modifying core.
+
+<Aside type="note">
+  Modules are **compiled-in integrations** toggled via Helm values at boot (`modules.<id>.enabled: true`). Runtime plugin installation and remote plugin loading are not shipped.
+</Aside>
+
+### Go side (`pkg/moduleapi`)
+
+Implement `moduleapi.Module` in your own Go module, in `modules/<id>/` of any git repository, and compile it into your deployment with one line in `poseidon.yaml` (see [Compile it into your deployment](#compile-it-into-your-deployment) below):
+
+```go
+package mymod
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/RapidataAI/poseidon-core/pkg/moduleapi"
+)
+
+type Module struct{}
+
+func New() *Module { return &Module{} }
+
+func (m *Module) Manifest() moduleapi.Manifest {
+	return moduleapi.Manifest{
+		ID:     "my-module",
+		Title:  "My Module",
+		Owners: []string{"@my-org-maintainer"},
+		Paths: moduleapi.Paths{
+			Dashboard: []string{"/api/my-module"},
+			Agent:     []string{"/agent/my-module"},
+		},
+	}
+}
+
+func (m *Module) Provision(ctx context.Context, h moduleapi.Host) error {
+	h.Dashboard().HandleFunc("GET /api/my-module/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	h.Agent().Handle("POST /agent/my-module/action", http.HandlerFunc(myHandler), moduleapi.Noted(describeAction))
+	return nil
+}
+```
+
+Key host seams available inside `Provision(ctx, h)`:
+
+- **Six auth surfaces:** `Dashboard()` (browser session cookie), `Agent()` (vessel bearer—every route must declare `Noted`, `Quiet(reason)`, or `InHandler()`), `Webhook()` (module verifies signatures), `Sidecar(auth)`, `Page()` (browser OAuth flows), and `Public()`.
+- **Database isolation:** Declare `Manifest.Migrations` (`fs.FS`) to run `golang-migrate` migrations inside your module's own PostgreSQL schema; read tracked work through `public.work_v`.
+- **Core extension points:** `Spawner()` (and restricted `Manifest.Profiles` for untrusted-input agents), `Work()` / `Sessions()` overlays and verbs, `Inbox()`, `Navigation()`, `Chats()` (action notes, declared `Relay`/`Inject`, forks) and `ChatAuthors().Messages` (pages a chat by `chats.id` past the latest 100, even after its vessel is gone; it checks no access), `Channels()` / `Inbound()` (plugging in a chat platform), `VCS()` / `VCSProvider()` (`pkg/vcsbus`), `Cluster()` (guarded client refusing Secret access outside the module's own namespaces and every Vessel delete; `Sessions().Delete` ends a session), `Vault()`, and `Services()` (`Offer`/`Use` typed cross-module APIs).
+- **Write runs from another module:** `writerunsapi.UseRuns(h.Services())` (list `write-runs` in `Requires` or `Uses`) reads runs, approves or rejects one for a person you resolved with `Users().ByIdentity` (pass the run's `ApprovalHash`), hears every status from `proposed` on through `OnTransition`, and adds a refuse-only `Gate` before every approval and start. Register the gate first in `Provision`: once registered, a gate whose module fails to start refuses everything, but a module that fails before registering has none. The same lifecycle and every secret delivery are `poseidon.audit` log lines (`pkg/accessaudit`).
+- **In the vessel:** `Manifest.Vessel` mounts the module's own image in every vessel (`module.json`); in unprofiled vessels its `pr-body.d/*` executables add to PR bodies and its `prepare-commit-msg.d/*` run in git's hook of that name on every commit, with the vessel's env (`POSEIDON_VESSEL_NAME`, `POSEIDON_SESSION_URL`).
+- **Testing:** Use `pkg/moduleapi/moduletest` (fake host + migrated test database) and `pkg/moduletree` (enforces schema and boundary invariants).
+
+### Dashboard UI side (`@poseidon/dashboard`)
+
+Export a `defineModule({...})` manifest from `modules/<id>/web/index.tsx` to contribute navigation tabs, Inbox sections, session overlays, chat cards, stage views, agent catalog entries, keymap commands, or themes/layouts. `poseidon-build` builds it in one npm workspace with core's dashboard and your repository's packed `package.json` (`name`, `exports: {"./modules/*": "./modules/*/web/index.tsx"}`, `files`, runtime `dependencies`), so `@/` imports resolve as they do in core and relative imports into your own repository keep working:
+
+```tsx
+import { Puzzle } from 'lucide-react';
+import { defineModule } from '@poseidon/dashboard/src/modules/types';
+
+export default defineModule({
+  id: 'my-module',
+  title: 'My Module',
+  navTabs: [
+    {
+      id: 'my-module',
+      label: 'My Module',
+      path: '/my-module',
+      icon: Puzzle,
+      match: ['/my-module'],
+      group: 'ops',
+    },
+  ],
+  routes: [
+    { path: 'my-module', element: <MyModulePage /> },
+  ],
+});
+```
+
+### Compile it into your deployment
+
+Your deployment repository never writes a `main.go`, a Vite config or an image build. It lists its modules in `poseidon.yaml`, and `poseidon-build` (released with core) generates the gateway, the operator, the dashboard, the packs, each module's vessel image and the Helm values that name them:
+
+```yaml
+# poseidon.yaml
+core:
+  version: v0.1.102
+registry: ghcr.io/acme/poseidon
+values: deploy/poseidon.values.yaml
+sources:
+  - git: https://github.com/acme/poseidon-modules
+    ref: v1.4.0
+    modules: [my-module]
+```
+
+```bash
+poseidon-build update    # pin each version's commit, check the module set, write deploy/poseidon.values.yaml
+```
+
+Commit `poseidon.yaml`, the values and `deploy/poseidon.dashboard-lock.json`, list `deploy/poseidon.values.yaml` before your own values, and switch the module on there with `modules.my-module.enabled: true`. In CI, call core's reusable workflow (`.github/workflows/poseidon-build.yml`). It fetches with a git read token, builds with no credentials at all, and publishes behind an environment you approve. Renovate can bump every version in `poseidon.yaml` with one regex manager, and the workflow commits the regenerated values to its branch. The build fails when the committed values are stale, when a module's manifest disagrees with its directory, image or harness adapter, or when the gateway would refuse the module set at boot. A module's `hooks.yaml`, a Helm template of the hooks it needs (env, volumes, connectors, ingress paths, an init container), goes into the values and is rendered from its own keys, so the deployment writes no hook by hand. The values also list every compiled-in id in `modules.compiled`, and core's chart refuses a `modules.<id>` that list lacks, so a misspelt module never deploys silently; they carry core's defaults for the core keys a module's own chart reads, so that chart declares none of them. A deployment whose own modules live beside `poseidon.yaml` lists them as a `local:` source and builds at its release tags (`tag: release`). The full contract is in `docs/design/modules.md#building-a-deployment`.
+
+<Aside type="caution">
+  A module's code runs in your gateway, operator, dashboard and build job. Add a source only if you would merge its code into your own repository.
+</Aside>
+
+### Hypothetical example: an invoices module
+
+Modules are not limited to DevOps glue: you could ship an agent-augmented internal tool with little code, because Poseidon already provides auth, Postgres, chat orchestration and agent skills. Sketched for an imaginary `invoices` module:
+
+| Piece | Seam used | What you write |
+| --- | --- | --- |
+| **Data store** | `Manifest.Migrations` | SQL migrations for `customers`, `invoices` and `payments`. Poseidon runs them in an isolated `invoices` schema inside its existing PostgreSQL database. |
+| **UI & agent APIs** | `h.Dashboard()` & `h.Agent()` | Standard `net/http` CRUD handlers on `/api/invoices/...` for humans and `/agent/invoices/...` for vessels (annotated with `moduleapi.Noted(...)` so updates appear in chat). |
+| **Agent actions from UI** | `h.Spawner()` | A button on an invoice page ("Reconcile payment", "Draft reminder") spawns a chat pre-seeded with that record's context. |
+| **Agent awareness** | Module skill (`SKILL.md`) | A short Markdown skill (`requires: [invoices]`) telling agents when and how to look up or update invoices via `poseidon-api /agent/invoices/...`. |
+| **Dashboard tab** | `defineModule({ navTabs, routes })` | A React tab rendering the invoice views against `/api/invoices/...`. |
+
+No separate auth service and no second database to operate; agent sessions gain the module's tools once `modules.invoices.enabled: true` is set in Helm.
+
+### Restricted profiles for untrusted input
+
+When a module spawns vessels that read untrusted external input (for example, public issues or inbound webhooks), declare a **profile** in `Manifest.Profiles` and spawn with `SpawnRequest.Profile`. Profiled vessels receive only the owner's Claude credential, the profile's allowlisted skills/MCP/secrets, no memory, no Docker-in-Docker, no Kubernetes token, only the profile's `/agent` routes, and—when `Web: false`—strict egress filtering via the chart's `poseidon-profile-egress` NetworkPolicy.
+
+## Compatibility and versioning
+
+`pkg/moduleapi`, `pkg/harness`, `operator/run` and `@poseidon/dashboard` are the contracts out-of-tree code compiles against. Files, HTTP routes and env vars a vessel reads are contracts too; [`docs/design/contracts.md`](https://github.com/RapidataAI/poseidon-core/blob/main/docs/design/contracts.md) lists every surface, its version field, what happens to an unknown value and the version skew a release must survive. They are versioned with the rest of `poseidon-core`, which is pre-1.0:
+
+- **Read the release notes on every bump.** Any release can change these packages; release notes group changes by conventional-commit type ([Project status and upgrade policy](../../self-host/kubernetes-helm/#project-status-and-upgrade-policy)).
+- **Pin one tag for everything.** Require `github.com/RapidataAI/poseidon-core` at the same `vX.Y.Z` as your images, and the dashboard package at the same version (each release's notes list the package name under *Artifacts*; install it as `"@poseidon/dashboard": "npm:<package>@<version>"`). Your gateway, operator and module images then move together on one pull request.
+- **What stays stable.** Columns of `public.work_v`, the view module SQL reads tracked work through, are only ever appended. Boundary rules (a module imports only `pkg/...`, `api/v1alpha1` and itself) are checked by `pkg/moduletree`, which you can run on your own tree.
+- **A compile error is the signal for Go.** Interfaces you implement only grow through optional interfaces or a base you embed (`vcsapi.Unimplemented*`), so a bump rarely breaks your build; when it does, it breaks it there rather than at runtime. Run `moduletest` suites and `poseidon-init lint-module` on your module images in CI on every bump.

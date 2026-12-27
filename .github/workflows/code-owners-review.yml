@@ -1,0 +1,18 @@
+name: Code owners review
+
+# Records a review for code-owners-rerun.yml, which re-runs the check with a write token a fork
+# PR's review never gets. Runs no code and holds no permissions.
+
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions: {}
+
+jobs:
+  record:
+    name: Record review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "Review recorded."

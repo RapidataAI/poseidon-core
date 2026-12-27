@@ -1,0 +1,7 @@
+{
+  "apiVersion": 1,
+  "transcriptStores": [".opencode/data/storage", ".opencode/data/opencode.db*"],
+  "events": ["turn.started", "tool.started", "tool.finished", "turn.waiting", "turn.resumed", "turn.ended", "turn.failed"],
+  "repoDocsOn": "tool.finished",
+  "mcpToolName": "{server}_{tool}"
+}

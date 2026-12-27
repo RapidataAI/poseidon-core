@@ -1,0 +1,259 @@
+name: Kind smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+  pull_request:
+    paths:
+      - .github/workflows/kind-smoke.yml
+      - helm/poseidon/values-quickstart*.yaml
+      - helm/poseidon/files/**
+      - helm/poseidon/templates/_*.tpl
+      - helm/poseidon/templates/envoy/**
+      - helm/poseidon/templates/gateway/deployment.yaml
+      - helm/poseidon/templates/operator/deployment.yaml
+      - helm/poseidon/templates/sessions/certificate.yaml
+      - gateway/internal/auth/**
+      - gateway/internal/web/proxy.go
+      - operator/run/**
+      - operator/internal/controller/exposure*.go
+      - operator/internal/controller/vessel_controller.go
+      - operator/internal/controller/vessel_pods.go
+      - pkg/hostutil/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kind-smoke-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# A fork's pull request runs only on GitHub-hosted runners, never on vars.CI_RUNNER.
+jobs:
+  images:
+    name: Build the ${{ matrix.image }} image
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - image: gateway
+            dockerfile: gateway/Dockerfile
+          - image: operator
+            dockerfile: Dockerfile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - run: |
+          docker buildx build -f "${{ matrix.dockerfile }}" -t "poseidon-core-${{ matrix.image }}:smoke" \
+            --output "type=docker,dest=$RUNNER_TEMP/${{ matrix.image }}.tar" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ matrix.image }}
+          path: ${{ runner.temp }}/${{ matrix.image }}.tar
+          retention-days: 1
+
+  smoke:
+    name: Helm install on kind (existing secrets, generic ingress, fs blobs)
+    needs: images
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: smoke-*
+          path: ${{ runner.temp }}/smoke
+          merge-multiple: true
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: poseidon-smoke
+      - name: Load smoke images into kind
+        run: |
+          for image in gateway operator; do
+            kind load image-archive "$RUNNER_TEMP/smoke/$image.tar" --name poseidon-smoke
+          done
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Prepare namespace and blobs PVC
+        run: |
+          kubectl create namespace poseidon
+          for _ in $(seq 1 30); do
+            kubectl -n poseidon get serviceaccount default >/dev/null 2>&1 && break
+            sleep 1
+          done
+          kubectl -n poseidon apply -f - <<'EOF'
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: poseidon-blobs
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 1Gi
+          EOF
+      - name: Install chart and verify Ready
+        run: |
+          helm upgrade --install poseidon helm/poseidon \
+            -n poseidon \
+            --wait --timeout 5m \
+            -f helm/poseidon/values-quickstart.yaml \
+            --set modules.preset=core \
+            --set storage.backend=fs \
+            --set storage.fs.existingClaim=poseidon-blobs \
+            --set modules.dump.bucket=dump \
+            --set modules.transcripts.bucket=transcripts \
+            --set gateway.packs.org=smoke \
+            --set 'gateway.authz.admins[0]=admin@example.com' \
+            --set postgresql.storage.size=1Gi \
+            --set images.gateway.repository=poseidon-core-gateway \
+            --set images.gateway.tag=smoke \
+            --set images.operator.repository=poseidon-core-operator \
+            --set images.operator.tag=smoke
+          kubectl -n poseidon rollout status statefulset/poseidon-postgresql --timeout=180s
+          kubectl -n poseidon rollout status deployment/poseidon-gateway --timeout=120s
+          kubectl -n poseidon rollout status deployment/poseidon-operator --timeout=120s
+          kubectl get --raw /api/v1/namespaces/poseidon/services/poseidon-gateway:8080/proxy/health
+          # The login page answers only on the dashboard host (publicURL localhost:8080); elsewhere it redirects there.
+          kubectl -n poseidon port-forward svc/poseidon-gateway 8080:8080 >/dev/null 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS http://localhost:8080/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://localhost:8080/auth/login | grep -q "Sign in to Poseidon"
+          [ -n "$(kubectl -n poseidon get secret poseidon-local-auth -o jsonpath='{.data.POSEIDON_LOCAL_AUTH_PASSWORD}')" ]
+          rev=$(kubectl -n poseidon exec statefulset/poseidon-postgresql -- psql -U poseidon -d poseidon -tAc \
+            "SELECT rev FROM pack_revisions WHERE pack = 'org/smoke' AND state = 'live' ORDER BY rev DESC LIMIT 1")
+          [ "$rev" = "1" ] || { echo "expected org/smoke rev 1 in pack_revisions, got '$rev'"; exit 1; }
+      - name: Dump cluster state on failure
+        if: ${{ failure() }}
+        run: |
+          kubectl -n poseidon get all,pvc,events --sort-by=.lastTimestamp || true
+          kubectl -n poseidon logs deployment/poseidon-gateway --tail=100 || true
+          kubectl -n poseidon logs deployment/poseidon-operator --tail=100 || true
+
+  local-exposures:
+    name: Quickstart exposures on kind (plain http on *.localhost)
+    needs: images
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    env:
+      EG_VERSION: v1.10.0
+      SESSION: ves-smoke
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: smoke-*
+          path: ${{ runner.temp }}/smoke
+          merge-multiple: true
+      - name: Write the kind config the quickstart documents
+        run: |
+          cat > kind.yaml <<'EOF'
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          nodes:
+            - role: control-plane
+              extraPortMappings:
+                - containerPort: 30080
+                  hostPort: 80
+                  listenAddress: 127.0.0.1
+          EOF
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: poseidon-smoke
+          config: kind.yaml
+      - name: Load smoke images into kind
+        run: |
+          for image in gateway operator; do
+            kind load image-archive "$RUNNER_TEMP/smoke/$image.tar" --name poseidon-smoke
+          done
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Install Envoy Gateway
+        run: |
+          helm install eg oci://docker.io/envoyproxy/gateway-helm --version "$EG_VERSION" \
+            -n envoy-gateway-system --create-namespace --wait --timeout 5m
+      - name: Install chart with the exposures overlay
+        run: |
+          helm upgrade --install poseidon helm/poseidon \
+            -n poseidon --create-namespace \
+            --wait --timeout 5m \
+            -f helm/poseidon/values-quickstart.yaml \
+            -f helm/poseidon/values-quickstart-exposures.yaml \
+            --set gateway.packs.org=smoke \
+            --set postgresql.storage.size=1Gi \
+            --set images.gateway.repository=poseidon-core-gateway \
+            --set images.gateway.tag=smoke \
+            --set images.operator.repository=poseidon-core-operator \
+            --set images.operator.tag=smoke
+          kubectl -n poseidon wait gateway/poseidon gateway/poseidon-sessions --for=condition=Programmed --timeout=180s
+      - name: Sign in through Envoy and open a vessel's pages
+        run: |
+          set -euo pipefail
+          # The browser resolves *.localhost itself; curl is told the same.
+          r=()
+          for h in poseidon.localhost "$SESSION.poseidon.localhost" "web.$SESSION.poseidon.localhost"; do
+            r+=(--resolve "$h:80:127.0.0.1")
+          done
+          for _ in $(seq 1 60); do curl -fsS "${r[@]}" http://poseidon.localhost/health && break; sleep 2; done
+          curl -fsS "${r[@]}" http://poseidon.localhost/health
+          # The agent image is not built here, so its pod never starts; a stand-in pod carrying the
+          # vessel label answers on the terminal port (7681) and an sso:false exposure (4000).
+          kubectl -n poseidon apply -f - <<EOF
+          apiVersion: poseidon.codes/v1alpha1
+          kind: Vessel
+          metadata:
+            name: $SESSION
+          spec:
+            chat: cht_smoke
+            ownerEmail: admin@poseidon.local
+            exposedPorts:
+              - {name: web, port: 4000, sso: false}
+          ---
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: $SESSION-standin
+            labels:
+              poseidon.codes/vessel: $SESSION
+          spec:
+            containers:
+              - name: web
+                image: busybox:1.36.1
+                command: [sh, -c]
+                args:
+                  - mkdir -p /t /w && echo terminal-ok > /t/index.html && echo page-ok > /w/index.html &&
+                    httpd -p 7681 -h /t && httpd -f -p 4000 -h /w
+          EOF
+          kubectl -n poseidon wait pod/"$SESSION-standin" --for=condition=Ready --timeout=120s
+          for _ in $(seq 1 60); do
+            [ "$(kubectl -n poseidon get vessel "$SESSION" -o jsonpath='{.status.url}')" = "http://$SESSION.poseidon.localhost/" ] && break
+            sleep 2
+          done
+          kubectl -n poseidon get vessel "$SESSION" -o jsonpath='{.status.url} {.status.exposedURLs}{"\n"}'
+          kubectl -n poseidon wait httproute/"$SESSION" httproute/"$SESSION-x-web" \
+            --for=jsonpath='{.status.parents[0].conditions[?(@.type=="Accepted")].status}'=True --timeout=120s
+          # An sso:false exposure serves the page with no sign-in.
+          page=""
+          for _ in $(seq 1 30); do page=$(curl -fsS "${r[@]}" "http://web.$SESSION.poseidon.localhost/" || true); [ "$page" = page-ok ] && break; sleep 2; done
+          [ "$page" = page-ok ] || { echo "exposed page = '$page', want page-ok"; exit 1; }
+          # Signed out: extAuth sends the session host to the dashboard's local login, over http.
+          loc=$(curl -sS -o /dev/null -w '%{redirect_url}' "${r[@]}" "http://$SESSION.poseidon.localhost/")
+          echo "signed out -> $loc"
+          case "$loc" in http://poseidon.localhost/auth/login\?*) ;; *) echo "want a redirect to the dashboard login"; exit 1 ;; esac
+          # Signed in: the handoff sets a host cookie, extAuth passes, and the terminal port answers.
+          pw=$(kubectl -n poseidon get secret poseidon-local-auth -o jsonpath='{.data.POSEIDON_LOCAL_AUTH_PASSWORD}' | base64 -d)
+          curl -fsS -o /dev/null -c jar -b jar "${r[@]}" http://poseidon.localhost/auth/login \
+            --data-urlencode email=admin@poseidon.local --data-urlencode "password=$pw" -H 'Origin: http://poseidon.localhost'
+          body=$(curl -fsS -L -c jar -b jar "${r[@]}" "http://$SESSION.poseidon.localhost/")
+          [ "$body" = terminal-ok ] || { echo "signed-in session host = '$body', want terminal-ok"; exit 1; }
+      - name: Dump cluster state on failure
+        if: ${{ failure() }}
+        run: |
+          kubectl -n poseidon get all,vessels,gateways,httproutes,securitypolicies,pvc,events --sort-by=.lastTimestamp || true
+          kubectl -n poseidon get gateways,httproutes -o yaml || true
+          kubectl -n poseidon logs deployment/poseidon-gateway --tail=200 || true
+          kubectl -n poseidon logs deployment/poseidon-operator --tail=200 || true
+          kubectl -n envoy-gateway-system logs deployment/envoy-gateway --tail=100 || true

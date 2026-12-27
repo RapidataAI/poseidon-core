@@ -1,0 +1,18 @@
+/* A diff's rows, after t3code's: a tint mixed with the panel the diff sits on, a 4px bar
+   in the number cell. */
+.diff-tint-add { background-color: color-mix(in lab, var(--surface-panel) 93%, var(--status-done)); }
+.diff-tint-del { background-color: color-mix(in lab, var(--surface-panel) 93%, var(--status-failed)); }
+[data-scheme="dark"] .diff-tint-add { background-color: color-mix(in lab, var(--surface-panel) 89%, var(--status-done)); }
+[data-scheme="dark"] .diff-tint-del { background-color: color-mix(in lab, var(--surface-panel) 89%, var(--status-failed)); }
+
+.diff-bar-add::before,
+.diff-bar-del::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 4px;
+}
+.diff-bar-add::before { background-color: var(--status-done); }
+.diff-bar-del::before { background-color: var(--status-failed); }
+

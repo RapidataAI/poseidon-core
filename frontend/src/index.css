@@ -1,0 +1,476 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+/* Tailwind scans the Vite root only; a deployment builds this source from node_modules. */
+@source ".";
+
+@custom-variant dark (&:where([data-scheme="dark"], [data-scheme="dark"] *));
+@custom-variant small {
+  @media (max-width: 639px), (max-height: 820px) {
+    @slot;
+  }
+}
+
+/* Base tokens inside @layer base so theme blocks always outrank them regardless of bundle order. */
+@layer base {
+  :root {
+    color-scheme: light;
+    /* The `-choice` vars are set on <html> by lib/fonts.ts; a theme that wants
+       its own face redefines --font-sans/--font-mono and still wins. */
+    --font-sans: var(--font-sans-choice, 'Inter Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+    --font-mono: var(--font-mono-choice, 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, 'SF Mono', Consolas, Menlo, monospace);
+    /* Titles and quotes; a theme with a display face sets it, every other one keeps the body face. */
+    --font-display: var(--font-sans);
+
+    --backdrop: #e7e9ec;
+    --surface-app: #f5f6f8; --surface-panel: #ffffff; --surface-card: #ffffff; --surface-inset: #eef1f5;
+    --surface-hover: rgba(14, 19, 31, 0.045); --surface-active: rgba(0, 126, 251, 0.09);
+    --border-hairline: #e7e9ee; --border-strong: #d6dae1; --border-focus: #007efb;
+    --text-strong: #10141f; --text-body: #3c4555; --text-muted: #697086; --text-faint: #99a0ac;
+    --brand: #007efb; --accent-live: #0a9d86; --accent-cyan: #0aa6b0;
+    --status-running: #0a9d86; --status-pending: #bd7e0a; --status-sleeping: #99a0ac;
+    --status-done: #0a9d86; --status-failed: #d8474d; --status-review: #bd7e0a;
+    --status-blocked: #d8474d; --status-merged: #7c5cff; --status-planning: #0aa6b0;
+    --status-waiting: #7c3aed;
+    --agent-orange: #d97a45; --agent-green: #0a8f6f; --agent-violet: #6f5cf0; --agent-blue: #1a73e8; --agent-pink: #c2185b; --agent-amber: #b06000;
+    --shadow-sm: 0 1px 2px rgba(8, 14, 30, 0.06); --shadow-lg: 0 12px 32px rgba(8, 14, 30, 0.16);
+    --shadow-frame: 0 10px 40px rgba(8, 14, 30, 0.10), 0 2px 8px rgba(8, 14, 30, 0.05);
+    --shadow-pop: 0 12px 32px rgba(8, 14, 30, 0.16);
+    --radius: 12px;
+  }
+}
+[data-theme="linear"] {
+  color-scheme: dark;
+  --backdrop: #08090a;
+  --surface-app: #0f1011; --surface-panel: #141516; --surface-card: #1b1c1f; --surface-inset: #202124;
+  --surface-hover: rgba(255, 255, 255, 0.055); --surface-active: rgba(94, 106, 210, 0.20);
+  --border-hairline: rgba(255, 255, 255, 0.08); --border-strong: rgba(255, 255, 255, 0.14); --border-focus: #7b83eb;
+  --text-strong: #f7f8f8; --text-body: #d0d1d2; --text-muted: #8a8f98; --text-faint: #62666d;
+  --brand: #5e6ad2; --accent-live: #4cb782; --accent-cyan: #68ccca;
+  --status-running: #4cb782; --status-pending: #e5a84b; --status-sleeping: #8a8f98;
+  --status-done: #4cb782; --status-failed: #eb5757; --status-review: #e5a84b;
+  --status-blocked: #eb5757; --status-merged: #8b5cf6; --status-planning: #68ccca; --status-waiting: #a78bfa;
+  --agent-orange: #e9956b; --agent-green: #4cb782; --agent-violet: #8b83f6; --agent-blue: #4c9aff; --agent-pink: #ec6fa0; --agent-amber: #f2b33d;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4); --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.6);
+  --shadow-frame: 0 10px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+[data-theme="github"] {
+  color-scheme: dark;
+  --backdrop: #010409;
+  --surface-app: #0d1117; --surface-panel: #161b22; --surface-card: #21262d; --surface-inset: #161b22;
+  --surface-hover: rgba(177, 186, 196, 0.08); --surface-active: rgba(47, 129, 247, 0.18);
+  --border-hairline: #30363d; --border-strong: #484f58; --border-focus: #58a6ff;
+  --text-strong: #f0f6fc; --text-body: #c9d1d9; --text-muted: #8b949e; --text-faint: #6e7681;
+  --brand: #58a6ff; --accent-live: #3fb950; --accent-cyan: #39c5cf;
+  --status-running: #3fb950; --status-pending: #d29922; --status-sleeping: #8b949e;
+  --status-done: #3fb950; --status-failed: #f85149; --status-review: #d29922;
+  --status-blocked: #f85149; --status-merged: #a371f7; --status-planning: #39c5cf; --status-waiting: #bc8cff;
+  --agent-orange: #db9b73; --agent-green: #3fb950; --agent-violet: #a371f7; --agent-blue: #58a6ff; --agent-pink: #f778ba; --agent-amber: #e3b341;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45); --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.65);
+  --shadow-frame: 0 10px 40px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4); --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+[data-theme="tokyo-night"] {
+  color-scheme: dark;
+  --backdrop: #101014;
+  --surface-app: #1a1b26; --surface-panel: #1f2335; --surface-card: #24283b; --surface-inset: #16161e;
+  --surface-hover: rgba(169, 177, 214, 0.07); --surface-active: rgba(122, 162, 247, 0.18);
+  --border-hairline: #292e42; --border-strong: #3b4261; --border-focus: #7aa2f7;
+  --text-strong: #c0caf5; --text-body: #a9b1d6; --text-muted: #737aa2; --text-faint: #565f89;
+  --brand: #7aa2f7; --accent-live: #9ece6a; --accent-cyan: #7dcfff;
+  --status-running: #9ece6a; --status-pending: #e0af68; --status-sleeping: #737aa2;
+  --status-done: #9ece6a; --status-failed: #f7768e; --status-review: #e0af68;
+  --status-blocked: #f7768e; --status-merged: #bb9af7; --status-planning: #7dcfff; --status-waiting: #bb9af7;
+  --agent-orange: #ff9e64; --agent-green: #9ece6a; --agent-violet: #bb9af7; --agent-blue: #7aa2f7; --agent-pink: #ff7eb6; --agent-amber: #e0af68;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4); --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.6);
+  --shadow-frame: 0 10px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+[data-theme="catppuccin-mocha"] {
+  color-scheme: dark;
+  --backdrop: #11111b;
+  --surface-app: #181825; --surface-panel: #1e1e2e; --surface-card: #313244; --surface-inset: #11111b;
+  --surface-hover: rgba(205, 214, 244, 0.06); --surface-active: rgba(137, 180, 250, 0.18);
+  --border-hairline: #45475a; --border-strong: #585b70; --border-focus: #89b4fa;
+  --text-strong: #cdd6f4; --text-body: #bac2de; --text-muted: #9399b2; --text-faint: #6c7086;
+  --brand: #89b4fa; --accent-live: #a6e3a1; --accent-cyan: #89dceb;
+  --status-running: #a6e3a1; --status-pending: #f9e2af; --status-sleeping: #9399b2;
+  --status-done: #a6e3a1; --status-failed: #f38ba8; --status-review: #f9e2af;
+  --status-blocked: #f38ba8; --status-merged: #cba6f7; --status-planning: #89dceb; --status-waiting: #b4befe;
+  --agent-orange: #fab387; --agent-green: #a6e3a1; --agent-violet: #cba6f7; --agent-blue: #89b4fa; --agent-pink: #f5c2e7; --agent-amber: #f9e2af;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4); --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.6);
+  --shadow-frame: 0 10px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+
+[data-theme="matrix"] {
+  color-scheme: dark;
+  /* Green-on-black phosphor: the mono face is the theme, not a detail. */
+  --font-sans: var(--font-mono);
+  --backdrop: #000000;
+  --surface-app: #040704; --surface-panel: #080d08; --surface-card: #0c130c; --surface-inset: #060a06;
+  --surface-hover: rgba(0, 255, 102, 0.07); --surface-active: rgba(0, 255, 102, 0.16);
+  --border-hairline: rgba(0, 255, 102, 0.16); --border-strong: rgba(0, 255, 102, 0.32); --border-focus: #00ff66;
+  --text-strong: #c8ffd6; --text-body: #4ee87e; --text-muted: #2f9d55; --text-faint: #1d6b3b;
+  --brand: #00ff66; --accent-live: #00ff9c; --accent-cyan: #00e5c0;
+  --status-running: #00ff9c; --status-pending: #d7ff3d; --status-sleeping: #2f9d55;
+  --status-done: #00ff66; --status-failed: #ff5470; --status-review: #d7ff3d;
+  --status-blocked: #ff5470; --status-merged: #66ffd9; --status-planning: #00e5c0; --status-waiting: #ffb000;
+  --agent-orange: #ff9d5c; --agent-green: #00ff66; --agent-violet: #66ffd9; --agent-blue: #3dd6ff; --agent-pink: #ff4fd8; --agent-amber: #ffd23f;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.6); --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.75), 0 0 24px rgba(0, 255, 102, 0.06);
+  --shadow-frame: 0 10px 40px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(0, 255, 102, 0.10); --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.75), 0 0 20px rgba(0, 255, 102, 0.07);
+}
+
+[data-theme="research-paper"] {
+  color-scheme: light;
+  --font-sans: var(--font-sans-choice, 'Times New Roman', Times, 'Liberation Serif', 'Nimbus Roman', 'TeX Gyre Termes', serif);
+  --font-display: var(--font-sans);
+  --backdrop: #e6e5e1;
+  --surface-app: #ffffff; --surface-panel: #ffffff; --surface-card: #ffffff; --surface-inset: #f5f5f3;
+  --surface-hover: rgba(0, 0, 0, 0.04); --surface-active: rgba(11, 61, 145, 0.08);
+  --border-hairline: #dcdcd8; --border-strong: #a9a9a4; --border-focus: #0b3d91;
+  --text-strong: #000000; --text-body: #1a1a1a; --text-muted: #555555; --text-faint: #8a8a8a;
+  --brand: #0b3d91; --accent-live: #1b7a3e; --accent-cyan: #1d6f7a;
+  --status-running: #1b7a3e; --status-pending: #9a6700; --status-sleeping: #8a8a8a;
+  --status-done: #1b7a3e; --status-failed: #b31b1b; --status-review: #9a6700;
+  --status-blocked: #b31b1b; --status-merged: #5b3a9e; --status-planning: #1d6f7a; --status-waiting: #6d28d9;
+  --agent-orange: #b5562a; --agent-green: #0a7a5c; --agent-violet: #5b4bc4; --agent-blue: #1f5fbf; --agent-pink: #ad1457; --agent-amber: #8a5300;
+  --shadow-sm: 0 1px 1px rgba(0, 0, 0, 0.05); --shadow-lg: 0 6px 18px rgba(0, 0, 0, 0.12);
+  --shadow-frame: 0 1px 3px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04); --shadow-pop: 0 6px 18px rgba(0, 0, 0, 0.14);
+  --radius: 2px;
+}
+
+/* Engraving: the docs site's cream paper, navy ink and vermilion (website/src/styles/custom.css). */
+[data-theme="engraving-light"] {
+  color-scheme: light;
+  --backdrop: #ffe7c4;
+  --surface-app: #fff7e9; --surface-panel: #fff2df; --surface-card: #fffcf6; --surface-inset: #ffe9cd;
+  --surface-hover: rgba(9, 43, 64, 0.05); --surface-active: rgba(164, 46, 14, 0.09);
+  --border-hairline: #eedfc8; --border-strong: #ded5c4; --border-focus: #a42e0e;
+  --text-strong: #092b40; --text-body: #254258; --text-muted: #485e6b; --text-faint: #9ba2a3;
+  --brand: #a42e0e; --accent-live: #0f6f78; --accent-cyan: #2a7f98;
+  --status-running: #0f6f78; --status-pending: #a8690f; --status-sleeping: #9ba2a3;
+  --status-done: #0f6f78; --status-failed: #b0213a; --status-review: #a8690f;
+  --status-blocked: #b0213a; --status-merged: #6a4a9a; --status-planning: #2a7f98; --status-waiting: #bd3614;
+  --agent-orange: #bd3614; --agent-green: #0a7a5c; --agent-violet: #5b4bc4; --agent-blue: #1f5fbf; --agent-pink: #ad1457; --agent-amber: #a8690f;
+  --shadow-sm: 0 1px 2px rgba(9, 43, 64, 0.07); --shadow-lg: 0 12px 32px rgba(9, 43, 64, 0.16);
+  --shadow-frame: 0 10px 40px rgba(9, 43, 64, 0.10), 0 2px 8px rgba(9, 43, 64, 0.05); --shadow-pop: 0 14px 34px -8px rgba(9, 43, 64, 0.28);
+}
+
+[data-theme="engraving-dark"] {
+  color-scheme: dark;
+  --backdrop: #061f2d;
+  --surface-app: #082738; --surface-panel: #0b2d42; --surface-card: #123446; --surface-inset: #0e2d3e;
+  --surface-hover: rgba(255, 240, 217, 0.05); --surface-active: rgba(255, 146, 104, 0.14);
+  --border-hairline: #1b3b4d; --border-strong: #304d5e; --border-focus: #ff9268;
+  --text-strong: #fff0d9; --text-body: #dacfbf; --text-muted: #a2bac5; --text-faint: #617887;
+  --brand: #ec7046; --accent-live: #6cc7c0; --accent-cyan: #7fc8dc;
+  --status-running: #6cc7c0; --status-pending: #f0b45a; --status-sleeping: #617887;
+  --status-done: #6cc7c0; --status-failed: #ff6b6b; --status-review: #f0b45a;
+  --status-blocked: #ff6b6b; --status-merged: #c4a2ea; --status-planning: #7fc8dc; --status-waiting: #ff9268;
+  --agent-orange: #ffac77; --agent-green: #4fc49a; --agent-violet: #b39cff; --agent-blue: #6cb0ff; --agent-pink: #f48fb1; --agent-amber: #f6c24a;
+  --shadow-sm: 0 1px 2px rgba(0, 10, 18, 0.4); --shadow-lg: 0 12px 32px rgba(0, 10, 18, 0.6);
+  --shadow-frame: 0 10px 40px rgba(0, 10, 18, 0.55), 0 2px 8px rgba(0, 10, 18, 0.35); --shadow-pop: 0 16px 40px -12px rgba(0, 10, 18, 0.8);
+}
+
+/* A module's dark theme gets dark scrollbars and form controls without saying so. */
+[data-scheme="dark"] { color-scheme: dark; }
+
+/* shadcn/ui semantic aliases; `--accent` is the hover surface, distinct from `--brand`/`--primary`. */
+:root {
+  --background: var(--surface-app);
+  --foreground: var(--text-strong);
+  --card: var(--surface-card);
+  --card-foreground: var(--text-strong);
+  --popover: var(--surface-panel);
+  --popover-foreground: var(--text-strong);
+  --primary: var(--brand);
+  --primary-foreground: #ffffff;
+  --secondary: var(--surface-inset);
+  --secondary-foreground: var(--text-strong);
+  --muted: var(--surface-inset);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--surface-inset);
+  --accent-foreground: var(--text-strong);
+  --destructive: var(--status-failed);
+  --destructive-foreground: #ffffff;
+  --border: var(--border-hairline);
+  --input: var(--border-hairline);
+  --ring: var(--brand);
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-display: var(--font-display);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand: var(--brand);
+
+  --color-backdrop: var(--backdrop);
+  --color-surface-app: var(--surface-app);
+  --color-surface-panel: var(--surface-panel);
+  --color-surface-card: var(--surface-card);
+  --color-surface-inset: var(--surface-inset);
+  --color-surface-hover: var(--surface-hover);
+  --color-surface-active: var(--surface-active);
+
+  --color-border-hairline: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+  --color-border-focus: var(--border-focus);
+
+  --color-text-strong: var(--text-strong);
+  --color-text-body: var(--text-body);
+  --color-text-muted: var(--text-muted);
+  --color-text-faint: var(--text-faint);
+
+  --color-accent-live: var(--accent-live);
+  --color-accent-cyan: var(--accent-cyan);
+
+  --color-status-running: var(--status-running);
+  --color-status-pending: var(--status-pending);
+  --color-status-sleeping: var(--status-sleeping);
+  --color-status-done: var(--status-done);
+  --color-status-failed: var(--status-failed);
+  --color-status-review: var(--status-review);
+  --color-status-blocked: var(--status-blocked);
+  --color-status-merged: var(--status-merged);
+  --color-status-planning: var(--status-planning);
+  --color-status-waiting: var(--status-waiting);
+
+  /* Agent hues: a module tints its agent with one (var(--agent-green), text-agent-green). */
+  --color-agent-orange: var(--agent-orange);
+  --color-agent-green: var(--agent-green);
+  --color-agent-violet: var(--agent-violet);
+  --color-agent-blue: var(--agent-blue);
+  --color-agent-pink: var(--agent-pink);
+  --color-agent-amber: var(--agent-amber);
+
+  --shadow-sm: var(--shadow-sm);
+  --shadow-lg: var(--shadow-lg);
+  --shadow-pop: var(--shadow-pop);
+}
+
+/* Type ramp: containers setting --type-scale resize every utility inside them. */
+@utility type-display {
+  font-family: var(--font-display); font-size: calc(1.375rem * var(--type-scale, 1)); line-height: 1.2; font-weight: 600; letter-spacing: -0.015em;
+  @media (width >= 48rem) { font-size: calc(1.875rem * var(--type-scale, 1)); letter-spacing: -0.02em; }
+}
+@utility type-title { font-family: var(--font-display); font-size: calc(1.25rem * var(--type-scale, 1)); line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
+@utility type-heading { font-size: calc(0.9375rem * var(--type-scale, 1)); line-height: 1.35; font-weight: 600; letter-spacing: -0.005em; }
+@utility type-body { font-size: calc(0.875rem * var(--type-scale, 1)); line-height: 1.55; }
+@utility type-ui { font-size: calc(0.8125rem * var(--type-scale, 1)); line-height: 1.4; }
+@utility type-meta { font-size: calc(0.75rem * var(--type-scale, 1)); line-height: 1.35; font-variant-numeric: tabular-nums; }
+@utility type-label { font-size: calc(0.6875rem * var(--type-scale, 1)); line-height: 1.2; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; }
+@utility type-code { font-family: var(--font-mono); font-size: calc(0.75rem * var(--type-scale, 1)); line-height: 1.5; }
+
+/* ⌘/Ctrl+scroll sets --code-zoom (lib/codeZoom.ts); only code blocks follow it, never prose. */
+[data-zoom-code] { --type-scale: var(--code-zoom, 1); }
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+/* Scrolling lives in `.scroll` containers; lock the document's vertical bounce.
+   Keep x at auto: overscroll-behavior-x none disables the trackpad swipe back. */
+html, body { overflow: hidden; overscroll-behavior-y: none; }
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--backdrop);
+  color: var(--text-body);
+}
+
+/* Pin touch inputs to 16px so iOS Safari/Chrome don't auto-zoom on focus; !important beats Tailwind. */
+@media (max-width: 767px) {
+  input, textarea, select { font-size: 16px !important; }
+}
+
+/* Thin themed scrollbars for `.scroll` containers. */
+.scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+.scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; }
+.scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* A compact chat row while its agent works: a dot sending out two rings. */
+.rd-sonar { position: relative; display: block; width: 7px; height: 7px; border-radius: 9999px; background: var(--accent-live); }
+.rd-sonar::before, .rd-sonar::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  border: 1.5px solid var(--accent-live); animation: rd-sonar 2.4s ease-out infinite;
+}
+.rd-sonar::after { animation-delay: 1.2s; }
+@keyframes rd-sonar {
+  from { transform: scale(1); opacity: 0.8; }
+  to   { transform: scale(3); opacity: 0; }
+}
+
+@keyframes rd-undo-ring { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 100; } }
+@keyframes rd-inbox-pulse {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 60%, transparent); }
+  70%  { box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 0%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent); }
+}
+/* The row Locate chat scrolled to, ringed for a moment so the eye lands on it. */
+@keyframes rd-locate-flash {
+  0%, 40% { box-shadow: inset 0 0 0 2px var(--primary); }
+  100%    { box-shadow: inset 0 0 0 2px transparent; }
+}
+.rd-locate-flash { animation: rd-locate-flash 1.2s ease-out; }
+/* Attention pulse for the Inbox tab badge when it holds unacknowledged items. */
+.rd-inbox-alert { animation: rd-inbox-pulse 1.8s ease-out infinite; }
+
+/* Shared-chat owner avatar ring; inner 1.5px panel gap keeps --rd-ring readable over any avatar. */
+.rd-owner-ring { box-shadow: 0 0 0 1.5px var(--surface-panel), 0 0 0 3px var(--rd-ring); }
+@keyframes rd-owner-ring-pulse {
+  0%, 100% { box-shadow: 0 0 0 1.5px var(--surface-panel), 0 0 0 3px var(--rd-ring); }
+  50%      { box-shadow: 0 0 0 1.5px var(--surface-panel), 0 0 0 3px color-mix(in srgb, var(--rd-ring) 25%, transparent); }
+}
+/* A live or waiting row breathes the way the bare status dot does. Only the
+   ring animates — fading the avatar would make the face hard to read. */
+.rd-owner-ring-live { animation: rd-owner-ring-pulse 1.8s ease-in-out infinite; }
+
+/* Syntax palette for highlight.js `hljs-*` classes across Markdown code blocks and diffs. */
+:root {
+  --hl-base: #24292f;
+  --hl-comment: #0a7d3f;
+  --hl-keyword: #0f52d9;
+  --hl-string: #a31515;
+  --hl-number: #098658;
+  --hl-type: #1f7f99;
+  --hl-func: #7a5c14;
+  --hl-attr: #001f9e;
+  --hl-meta: #a01fb5;
+}
+[data-scheme="dark"] {
+  --hl-base: #e6e6e6;
+  --hl-comment: #7cb069;
+  --hl-keyword: #569cd6;
+  --hl-string: #ce9178;
+  --hl-number: #b5cea8;
+  --hl-type: #4ec9b0;
+  --hl-func: #dcdcaa;
+  --hl-attr: #9cdcfe;
+  --hl-meta: #c586c0;
+}
+
+/* Catppuccin ships its own syntax palette; must stay below [data-scheme="dark"] (same specificity). */
+[data-theme="catppuccin-mocha"] {
+  --hl-base: #cdd6f4;
+  --hl-comment: #9399b2;
+  --hl-keyword: #cba6f7;
+  --hl-string: #a6e3a1;
+  --hl-number: #fab387;
+  --hl-type: #f9e2af;
+  --hl-func: #89b4fa;
+  --hl-attr: #eba0ac;
+  --hl-meta: #f5c2e7;
+}
+
+/* Matrix keeps its code blocks inside its own green ramp. */
+[data-theme="matrix"] {
+  --hl-base: #b9ffcb;
+  --hl-comment: #2f9d55;
+  --hl-keyword: #00ff9c;
+  --hl-string: #d7ff3d;
+  --hl-number: #66ffd9;
+  --hl-type: #00e5c0;
+  --hl-func: #9dff6b;
+  --hl-attr: #7dffb0;
+  --hl-meta: #ffb000;
+}
+
+/* Research Paper paints code like a LaTeX listing. */
+[data-theme="research-paper"] {
+  --hl-base: #000000;
+  --hl-comment: #3f7f3f;
+  --hl-keyword: #00008b;
+  --hl-string: #a31515;
+  --hl-number: #7a3e00;
+  --hl-type: #1d4e89;
+  --hl-func: #2b2b2b;
+  --hl-attr: #5b2a86;
+  --hl-meta: #7f0055;
+}
+
+pre code.hljs { color: var(--hl-base); }
+.hljs-comment,
+.hljs-quote {
+  color: var(--hl-comment);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-doctag,
+.hljs-name,
+.hljs-subst {
+  color: var(--hl-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--hl-string);
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--hl-number);
+}
+.hljs-type,
+.hljs-title.class_,
+.hljs-class .hljs-title,
+.hljs-built_in,
+.hljs-builtin-name,
+.hljs-selector-class {
+  color: var(--hl-type);
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-tag {
+  color: var(--hl-func);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-property,
+.hljs-params {
+  color: var(--hl-attr);
+}
+.hljs-meta,
+.hljs-meta .hljs-keyword,
+.hljs-meta .hljs-string {
+  color: var(--hl-meta);
+}
+/* A diff's own +/- lines outrank the grammar underneath them. */
+.hljs-addition { color: var(--status-done); }
+.hljs-deletion { color: var(--status-failed); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
+/* Find in this chat (TranscriptFind) paints its hits through the CSS Custom Highlight API. */
+::highlight(poseidon-find) { background-color: color-mix(in srgb, var(--status-pending) 40%, transparent); color: inherit; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; }
+}

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Adds the session owner's Co-Authored-By trailer, then runs each mounted module's prepare-commit-msg.d/*
+# with this hook's arguments (docs/adr/0005); a failing or slow one is reported on stderr and its edit undone.
+
+add_coauthor() {
+    # Skip merge/squash commits — trailers are carried from the source commits.
+    case "${2:-}" in
+        merge|squash) return 0 ;;
+    esac
+
+    local coauthor_file="${POSEIDON_COAUTHOR_FILE:-/data/workspace/.poseidon-coauthor}" name email
+    [ -f "$coauthor_file" ] || return 0
+
+    name=$(sed -n 's/^name=//p' "$coauthor_file" 2>/dev/null)
+    # The linked VCS account's noreply address arrives in vcs.env after boot wrote the file.
+    email=${POSEIDON_VCS_COAUTHOR_EMAIL:-$(sed -n 's/^email=//p' "$coauthor_file" 2>/dev/null)}
+    if [ -z "$name" ] || [ -z "$email" ]; then
+        return 0
+    fi
+
+    # addIfDifferent keeps the hook idempotent if the agent already included the trailer.
+    git interpret-trailers \
+        --if-exists addIfDifferent \
+        --trailer "Co-Authored-By: ${name} <${email}>" \
+        --in-place "$1" 2>/dev/null || true
+}
+
+run_module_hooks() {
+    local root="${POSEIDON_MODULES_ROOT:-/opt/poseidon-modules}" id f backup
+    local -a ids=()
+    [ -n "${POSEIDON_VESSEL_PROFILE:-}" ] && return 0
+    if [ -n "${POSEIDON_MODULES+x}" ]; then
+        IFS=, read -ra ids <<<"$POSEIDON_MODULES"
+    else
+        for f in "$root"/*/; do ids+=("$(basename "$f")"); done
+    fi
+    for id in "${ids[@]}"; do for f in "$root/$id"/prepare-commit-msg.d/*; do
+        [[ -f "$f" && -x "$f" ]] || continue
+        [ -n "$backup" ] || backup=$(mktemp) || return 0
+        cp "$1" "$backup"
+        timeout 5 "$f" "$@" </dev/null || { cp "$backup" "$1"; echo "prepare-commit-msg.d: $f failed; skipped" >&2; }
+    done; done
+    [ -z "$backup" ] || rm -f "$backup"
+}
+
+add_coauthor "$@"
+run_module_hooks "$@"
+exit 0

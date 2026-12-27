@@ -1,0 +1,107 @@
+{{- $ext := .Values.ingress.external }}
+{{- if $ext.enabled }}
+{{- $gke := include "poseidon.gkeIngress" . }}
+{{- $issuer := $ext.clusterIssuer | default .Values.ingress.clusterIssuer }}
+{{- if $gke }}
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: poseidon-http-to-https
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  redirectToHttps:
+    enabled: true
+    responseCodeName: MOVED_PERMANENTLY_DEFAULT
+---
+# Without a health check the NEG readiness gate passes at once, so a rollout kills the old pod
+# before GCLB routes to the new one.
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: poseidon-gateway
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  healthCheck:
+    type: HTTP
+    requestPath: /health
+    port: {{ .Values.gateway.port }}
+    checkIntervalSec: 5
+    timeoutSec: 3
+    healthyThreshold: 1
+    unhealthyThreshold: 2
+  connectionDraining:
+    drainingTimeoutSec: 30
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: poseidon-external-ingress
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+  {{- if or $gke $issuer $ext.annotations }}
+  annotations:
+    {{- if or $gke $issuer }}
+    cert-manager.io/cluster-issuer: {{ $issuer | quote }}
+    {{- end }}
+    {{- if $gke }}
+    kubernetes.io/ingress.global-static-ip-name: {{ $ext.globalStaticIpName | quote }}
+    kubernetes.io/ingress.class: gce
+    networking.gke.io/v1beta1.FrontendConfig: poseidon-http-to-https
+    {{- end }}
+    {{- with $ext.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  {{- if and (not $gke) $ext.className }}
+  ingressClassName: {{ $ext.className | quote }}
+  {{- end }}
+  rules:
+    - host: {{ $ext.host | quote }}
+      http:
+        paths:
+          - path: /webhook
+            pathType: Prefix
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  name: http
+          - path: /health
+            pathType: Exact
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  name: http
+          {{- range $id, $module := include "poseidon.moduleViews" $ | fromJson }}
+          {{- range $module.externalPaths }}
+          - path: {{ . | quote }}
+            pathType: Prefix
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  name: http
+          {{- end }}
+          {{- range $module.externalExactPaths }}
+          - path: {{ . | quote }}
+            pathType: Exact
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  name: http
+          {{- end }}
+          {{- end }}
+  tls:
+    - hosts:
+        - {{ $ext.host | quote }}
+      secretName: {{ $ext.tlsSecretName | default "poseidon-external-cert" }}
+{{- end }}

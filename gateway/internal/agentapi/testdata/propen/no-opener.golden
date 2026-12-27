@@ -1,0 +1,2 @@
+501 application/json
+{"error":"vcs_not_configured","message":"no VCS provider is configured for this Poseidon deployment, so /agent/pr/open cannot create pull requests. Do not ask the user to connect an account in Settings; report that no VCS provider is enabled."}

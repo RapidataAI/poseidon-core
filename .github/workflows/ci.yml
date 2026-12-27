@@ -1,0 +1,262 @@
+name: CI
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# A fork's pull request runs only on GitHub-hosted runners, never on vars.CI_RUNNER.
+jobs:
+  # A skipped job passes its required check, so every job below runs unless this one said "false": a failure here runs all.
+  changes:
+    name: Changed paths
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.diff.outputs.go }}
+      backend: ${{ steps.diff.outputs.backend }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+      images: ${{ steps.diff.outputs.images }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - id: diff
+        # HEAD is the PR's merge commit, so its first parent is the base.
+        run: git diff --name-only --no-renames HEAD^1 HEAD | ./hack/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
+
+  go:
+    name: Build, vet, test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - id: setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - id: envtest-key
+        run: echo "ver=$(go list -m -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' sigs.k8s.io/controller-runtime k8s.io/api | paste -sd- -)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: bin
+          key: ${{ runner.os }}-${{ runner.arch }}-bin-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('Makefile') }}-${{ steps.envtest-key.outputs.ver }}
+      # make test = manifests + generate + fmt + envtest + go test; DB-backed tests self-skip.
+      - run: make test
+      - run: go build ./...
+      # Its own Go module, which ./... skips; its tests compile the generated gateway, operator and probe against this core.
+      - name: poseidon-build
+        working-directory: cmd/poseidon-build
+        run: go vet ./... && go test ./...
+
+  lint:
+    name: Lint and vulncheck
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - id: setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache@v4
+        with:
+          path: bin
+          key: ${{ runner.os }}-${{ runner.arch }}-lint-bin-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('Makefile') }}
+      - run: make sqlc-diff
+      - run: make lint
+      - run: make lint-shell
+      - if: ${{ github.event_name == 'pull_request' }}
+        run: make vulncheck
+
+  integration:
+    name: DB integration tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    env:
+      POSEIDON_TEST_DATABASE_URL: postgres://poseidon:poseidon@localhost:5432/poseidon?sslmode=disable
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: poseidon
+          POSTGRES_PASSWORD: poseidon
+          POSTGRES_DB: poseidon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U poseidon"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: PGPASSWORD=poseidon ./hack/dbtests.sh
+
+  repo:
+    name: Docs, chart and secrets
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - if: github.event_name == 'pull_request'
+        env:
+          DCO_EXEMPT_AUTHORS: ${{ vars.DCO_EXEMPT_AUTHORS }}
+        run: ./hack/check-dco.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      - run: ./hack/check-docs-sync.sh && ./hack/check-env-example.sh
+      - run: ./hack/check-context-budget.sh && ./hack/check-packs-platform-only.sh
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - run: |
+          helm template poseidon helm/poseidon --set modules.preset=core --set gateway.packs.org=example \
+            --set gateway.publicURL=https://poseidon.example > /dev/null
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node --test .github/scripts/*.test.cjs
+      # Any change can move a file a docs page names as its source; docs.yml runs only when website/ changes.
+      - run: npm --prefix website ci --ignore-scripts && node website/scripts/check-sources.mjs
+      - name: Gitleaks
+        run: |
+          curl -sSfLo "$RUNNER_TEMP/gitleaks.tgz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz
+          echo "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir . --no-banner --redact -c .gitleaks.toml
+
+  frontend:
+    name: Dashboard
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:package
+      - run: npm run lint
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build-storybook -- --quiet
+      - name: Storybook layout & play checks
+        run: |
+          PID=""
+          cleanup() {
+            [ -n "$PID" ] && pkill -TERM -P "$PID" 2>/dev/null || true
+            [ -n "$PID" ] && kill "$PID" 2>/dev/null && wait "$PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          npm run preview-storybook &
+          PID=$!
+          for _ in $(seq 1 60); do
+            kill -0 "$PID" 2>/dev/null || break
+            curl -sf http://127.0.0.1:6006/index.json >/dev/null && break
+            sleep 0.5
+          done
+          curl -sf http://127.0.0.1:6006/index.json >/dev/null
+          STORYBOOK_URL=http://127.0.0.1:6006 ASSERT_PLAYS=all WORKERS=$(nproc) npm run test:stories
+
+  images:
+    name: Vessel images (os, platform, modules, example org)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.images != 'false' }}
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      # The vessel images outgrow a hosted runner's free disk; drop the preinstalled toolchains they never use.
+      - name: Free disk space on hosted runner
+        if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || !vars.CI_RUNNER || startsWith(vars.CI_RUNNER, 'ubuntu-') }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/* /usr/local/share/boost \
+            /usr/local/share/powershell /usr/share/swift /opt/microsoft /opt/google /usr/local/julia* /usr/local/.ghcup
+          sudo docker image prune --all --force >/dev/null
+      - uses: docker/setup-buildx-action@v3
+      - id: bake-set
+        env:
+          SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          {
+            echo "set<<EOF"
+            echo "os.output=type=cacheonly"
+            echo "os.cache-from=type=gha,scope=vessel-os"
+            echo "platform.output=type=docker"
+            echo "platform.cache-from=type=gha,scope=vessel-platform"
+            echo "module-browser.output=type=docker"
+            echo "module-browser.cache-from=type=gha,scope=vessel-module-browser"
+            echo "module-claude.output=type=docker"
+            echo "module-claude.cache-from=type=gha,scope=vessel-module-claude"
+            echo "module-openrouter.output=type=docker"
+            echo "module-openrouter.cache-from=type=gha,scope=vessel-module-openrouter"
+            echo "core-composite.output=type=docker"
+            if [ "$SAME_REPO" = "true" ]; then
+              echo "os.cache-to=type=gha,scope=vessel-os,mode=max,ignore-error=true"
+              echo "platform.cache-to=type=gha,scope=vessel-platform,mode=max,ignore-error=true"
+              echo "module-browser.cache-to=type=gha,scope=vessel-module-browser,mode=max,ignore-error=true"
+              echo "module-claude.cache-to=type=gha,scope=vessel-module-claude,mode=max,ignore-error=true"
+              echo "module-openrouter.cache-to=type=gha,scope=vessel-module-openrouter,mode=max,ignore-error=true"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/bake-action@v6
+        with:
+          source: .
+          files: docker-bake.hcl
+          targets: os,platform,module-browser,module-claude,module-openrouter,core-composite
+          set: ${{ steps.bake-set.outputs.set }}
+      - run: ./images/check-which.sh poseidon-core-composite:ci images/which.golden examples/org/image/which.golden
+      # The platform's old paths of Claude's commands each reach a command in the claude module's image.
+      - run: |
+          docker run --rm --entrypoint bash poseidon-core-composite:ci -c 'cd /opt/poseidon/bin
+            wrappers=$(grep -lF /claude/libexec/ -- *) || { echo "no wrappers"; exit 1; }
+            for f in $wrappers; do [ -x "/opt/poseidon-modules/claude/libexec/$f" ] || { echo "$f wraps nothing"; exit 1; }; done'
+      # Each module image as built declares all it runs (docs/adr/0005); the platform stays within its size budget.
+      - run: |
+          set -o pipefail
+          # The image's own tree, from the cache: a container's export adds the runtime's etc/, dev/, proc/ and sys/.
+          for target in module-browser module-claude module-openrouter; do
+            dir=$(mktemp -d)
+            docker buildx bake -f docker-bake.hcl "$target" --set "$target.output=type=local,dest=$dir" \
+              --set "$target.cache-from=type=gha,scope=vessel-$target" --set "os.cache-from=type=gha,scope=vessel-os"
+            docker run --rm -v "$dir:/m:ro" --entrypoint /bin/poseidon-init poseidon-platform:ci lint-module /m
+          done
+          cid=$(docker create poseidon-platform:ci /unused)
+          bytes=$(docker export "$cid" | wc -c) && docker rm "$cid" >/dev/null
+          echo "platform image: $((bytes / 1000000)) MB"
+          [ "$bytes" -le 200000000 ] || { echo "::error::the platform image is over 200 MB: a payload belongs in a module image"; exit 1; }
+      # Claude's terms: claude-code ships only in an org image, never in the public platform or the claude module's image.
+      - run: |
+          set -o pipefail
+          for image in poseidon-platform:ci poseidon-module-claude:ci; do
+            cid=$(docker create "$image" /unused)
+            files=$(docker export "$cid" | tar -t)
+            docker rm "$cid" >/dev/null
+            out=$(printf '%s\n' "$files" | grep -E '(^|/)claude$|@anthropic-ai/claude-code' || true)
+            [ -z "$out" ] || { echo "$image: $out"; exit 1; }
+          done

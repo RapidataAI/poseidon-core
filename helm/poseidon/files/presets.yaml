@@ -1,0 +1,2 @@
+# modules.preset → the modules it switches on; poseidon-build reads this too.
+core: [dump, transcripts]

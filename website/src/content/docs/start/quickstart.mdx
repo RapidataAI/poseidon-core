@@ -1,0 +1,237 @@
+---
+title: "Quickstart: Try Poseidon Locally"
+description: Evaluate Poseidon on kind, minikube, or Docker Desktop in about 5 minutes with bundled Postgres and a local admin login. A single-user install to evaluate with; keep it running for yourself or start over for a team.
+sources:
+  - helm/poseidon/values-quickstart.yaml
+  - helm/poseidon/values-quickstart-exposures.yaml
+  - examples/org/image/Dockerfile
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+import { localPrompt } from '../../../components/setupPrompts';
+import AgentPrompt from '../../../components/AgentPrompt.astro';
+
+**For one person deciding whether Poseidon is worth deploying.** In about five minutes you run the real control plane, operator, and vessel pods on `kind`, `minikube`, or Docker Desktop, sign in as a local admin, and chat with an agent in its own pod. For a team, follow [Deploy for Your Team](../../self-host/kubernetes-helm/) from the start. Want to keep it running for yourself, on k3s or a homelab, and reach it from your phone? [Run It for Yourself](../../self-host/solo-homelab/) builds on this install.
+
+## Paste one prompt
+
+The fastest way in: give this prompt to a coding agent that can run commands on your machine.
+
+<AgentPrompt prompt={localPrompt} />
+
+The starter's setup skill checks Docker, Helm, your cluster and free resources before it changes anything, offers to create a `kind` cluster, confirms the kube context before writing to it, and watches your first vessel boot. It never asks for your Claude credential in the chat. Inside the cloned starter, Claude Code also offers it as `/setup-poseidon`.
+
+Rather type the commands yourself? Follow [Install manually](#install-manually).
+
+<Aside type="note" title="Bring your own subscriptions">
+  Poseidon is MIT-licensed and runs inside your cluster, with no cloud account and no token resale. Every engineer connects their own Claude (or provider) credential in **Settings › API keys**.
+</Aside>
+
+## What you get, and what you don't
+
+| Works locally | Needs more than the quickstart |
+| --- | --- |
+| Chats with Claude Code (from a local org image) or OpenCode (from the published `openrouter` module image) in an isolated vessel pod, with a persistent volume and Docker-in-Docker | Sign-in through your identity provider (OIDC) for more than one person: a team deployment |
+| Watching the agent work: replies, tool calls and questions stream into the chat | The live browser terminal and exposed ports, both on session subdomains (`vessel.baseDomain`, Envoy Gateway, wildcard DNS and TLS), reachable by anyone but you: a team deployment. Without them, `/sessions/<id>/` shows only a vessel's status page |
+| Optionally, the live browser terminal and [exposed ports on `*.poseidon.localhost`](#optional-session-hosts-and-exposed-ports), so a vessel can serve you a page | |
+| Sleep and wake, and the org pack editor in **Settings › What sessions get** | Opening pull requests: core's `github` module with a GitHub App ([Connect GitHub](../../self-host/github/)), which also works on a [single-person install](../../self-host/solo-homelab/#one-evening-start-to-finish) |
+| | File dump, transcript archive and Restore: blob storage, which can be a [local disk](../../self-host/solo-homelab/#optional-transcripts-and-restore-on-a-local-disk) |
+
+## Prerequisites
+
+- **Docker** (with BuildKit) and **Helm 3.19+ (or Helm 4)**
+- A local Kubernetes cluster (`kind`, `minikube`, or Docker Desktop Kubernetes) with `kubectl` pointed at it, about 4 CPUs and 8 GB of memory free for it, and **linux/amd64 nodes**: images are published for amd64 only, so on Apple silicon use a remote or emulated amd64 cluster
+- `git`, and outbound access to `ghcr.io` and `downloads.claude.ai`
+- Your own **Claude OAuth token** (`sk-ant-oat…`, from `claude setup-token`) or **Anthropic API key** to start your first Claude Code session (each person adds their own) — **or** an **OpenRouter API key** (or self-hosted OpenAI-compatible endpoint) to run the MIT-licensed **OpenCode** harness with no custom org image build
+- A **web browser** on the machine running the port-forward: signing in, adding your Claude credential and starting a chat happen only in the dashboard (see [What needs a browser](#what-needs-a-browser))
+
+## Install manually
+
+The same steps the prompt above runs, by hand.
+
+<Steps>
+
+1. **Clone `poseidon-starter` and pin the release tag**
+
+   ```bash
+   git clone https://github.com/RapidataAI/poseidon-starter.git
+   cd poseidon-starter
+   export POSEIDON_TAG=v$(helm show chart oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon | sed -n 's/^version: //p')   # latest release
+   ```
+
+2. **Build the minimal org vessel image (adds Claude Code)**
+
+   Public `poseidon-core` images never ship Claude Code. Build a local vessel image on top of `poseidon-core-os` (use a non-`:latest` tag so Kubernetes uses `IfNotPresent`). If you only want to try **OpenCode** (MIT), skip this step and use the OpenCode command in step 3:
+
+   ```bash
+   docker build \
+     --build-arg OS_IMAGE="ghcr.io/rapidataai/poseidon-core-os:${POSEIDON_TAG}" \
+     -t poseidon-vessel:local \
+     ./image
+   ```
+
+   Load it into your local cluster (skip on Docker Desktop; add `--name <cluster>` if your `kind` cluster isn't named `kind`):
+
+   ```bash
+   kind load docker-image poseidon-vessel:local
+   # or: minikube image load poseidon-vessel:local
+   # or, on each k3s node: docker save poseidon-vessel:local | sudo k3s ctr images import -
+   ```
+
+3. **Install Poseidon with bundled Postgres + local admin login**
+
+   ```bash
+   helm upgrade --install poseidon oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon \
+     --version "${POSEIDON_TAG#v}" \
+     --namespace poseidon --create-namespace \
+     -f deploy/values-quickstart.yaml \
+     --set global.imageTag="${POSEIDON_TAG}" \
+     --set images.gateway.repository=ghcr.io/rapidataai/poseidon-core-gateway \
+     --set images.operator.repository=ghcr.io/rapidataai/poseidon-core-operator \
+     --set images.platform.repository=ghcr.io/rapidataai/poseidon-core-platform \
+     --set 'images.modules.repository=ghcr.io/rapidataai/poseidon-core-module-{id}' \
+     --set images.vessel.repository=poseidon-vessel \
+     --set images.vessel.tag=local
+   ```
+
+   For **OpenCode** with no image build, run the published vessel image on the release tag instead (the starter's values set `images.vessel.tag=local`, so name the tag); the `openrouter` module mounts `poseidon-core-module-openrouter` beside it:
+
+   ```bash
+   helm upgrade --install poseidon oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon \
+     --version "${POSEIDON_TAG#v}" \
+     --namespace poseidon --create-namespace \
+     -f deploy/values-quickstart.yaml \
+     --set global.imageTag="${POSEIDON_TAG}" \
+     --set images.gateway.repository=ghcr.io/rapidataai/poseidon-core-gateway \
+     --set images.operator.repository=ghcr.io/rapidataai/poseidon-core-operator \
+     --set images.platform.repository=ghcr.io/rapidataai/poseidon-core-platform \
+     --set 'images.modules.repository=ghcr.io/rapidataai/poseidon-core-module-{id}' \
+     --set images.vessel.repository=ghcr.io/rapidataai/poseidon-core-os \
+     --set images.vessel.tag="${POSEIDON_TAG}" \
+     --set modules.claude.enabled=false \
+     --set modules.openrouter.enabled=true \
+     --set gateway.defaultHarness=opencode
+   ```
+
+4. **Open the dashboard and start your first vessel**
+
+   Read the generated local admin password (`admin@poseidon.local`) from the `poseidon-local-auth` Secret, which keeps it across restarts and upgrades, and port-forward the dashboard:
+
+   ```bash
+   kubectl -n poseidon get secret poseidon-local-auth -o jsonpath='{.data.POSEIDON_LOCAL_AUTH_PASSWORD}' | base64 -d
+   kubectl -n poseidon port-forward svc/poseidon-gateway 8080:8080
+   ```
+
+   Open **`http://localhost:8080`**, sign in as `admin@poseidon.local`, add your Claude credential (or, for OpenCode, your OpenRouter key) under **Settings › API keys**, and click **New chat**. Within ~30–40 seconds, the operator boots an isolated vessel pod with a persistent PVC and a Docker-in-Docker sidecar, and the agent's work streams into the chat.
+
+</Steps>
+
+## What needs a browser
+
+Steps 1–3 and reading the password run in a terminal. Everything after that happens in the dashboard, which you sign in to from a browser.
+
+| Step | Where |
+| --- | --- |
+| Build the image, install the chart, read the admin password, port-forward | Terminal |
+| Sign in as `admin@poseidon.local` | Browser |
+| Add your Claude credential (**Settings › API keys**) | Browser |
+| Start a chat and follow its work | Browser |
+
+## What `deploy/values-quickstart.yaml` changes
+
+The steps use `deploy/values-quickstart.yaml` from `poseidon-starter`, a copy of the chart's own `helm/poseidon/values-quickstart.yaml` with the image repositories filled in:
+
+- **`postgresql.enabled: true`** — deploys an in-cluster `postgres:17` StatefulSet and generates `poseidon-gateway-db-url` automatically.
+- **`gateway.localAuth.enabled: true`** — single-admin local login (`admin@poseidon.local`, mutually exclusive with OIDC).
+- **`global.createNamespace: false`** — lets `--create-namespace` own the namespace without a Helm ownership conflict.
+- **`vessel.dind.mode: privileged`** — works on local clusters without a gVisor RuntimeClass.
+- **No ingress** — `kubectl port-forward` serves the dashboard at `http://localhost:8080`. With no `vessel.baseDomain`, vessels get no terminal or port subdomains, and `/sessions/<id>/` shows only a vessel's status page.
+
+## Optional: session hosts and exposed ports
+
+On kind or k3d, an agent that runs a dev server can hand you a link to it (`http://<name>.<vessel>.poseidon.localhost`). This needs Envoy Gateway in the cluster and your machine's loopback port 80 routed to it. Your browser resolves every `*.localhost` name to your own machine, so there is no DNS, certificate or CA to trust. Bind port 80 to `127.0.0.1` as below: the traffic is unencrypted, and a port open on every interface would let anyone on your network reach the login page and any exposed port. The chart refuses plain `http://` for any host outside `localhost`.
+
+<Aside type="caution" title="Chrome or Firefox">
+  Use Chrome or Firefox for this. Safari refuses the sign-in cookies on `http://*.localhost`, so session hosts keep sending you back to the login page there.
+</Aside>
+
+<Steps>
+
+1. **Create a cluster with port 80 mapped** (kind cannot add a port mapping to an existing cluster, so delete the one from the steps above first with `kind delete cluster`)
+
+   ```bash
+   cat > kind-poseidon.yaml <<'EOF'
+   kind: Cluster
+   apiVersion: kind.x-k8s.io/v1alpha4
+   nodes:
+     - role: control-plane
+       extraPortMappings:
+         - containerPort: 30080
+           hostPort: 80
+           listenAddress: 127.0.0.1
+   EOF
+   kind create cluster --name poseidon --config kind-poseidon.yaml
+   kind load docker-image poseidon-vessel:local --name poseidon
+   ```
+
+   On **k3d**, create the cluster with `-p "127.0.0.1:80:80@loadbalancer" --k3s-arg "--disable=traefik@server:*"` (k3s's bundled Traefik would hold port 80) instead, load the image with `k3d image import poseidon-vessel:local -c <cluster>`, and add `--set ingress.envoy.service.type=LoadBalancer` to the install in step 3.
+
+2. **Install Envoy Gateway**
+
+   ```bash
+   helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.0 \
+     -n envoy-gateway-system --create-namespace --wait
+   ```
+
+3. **Install Poseidon with the exposures overlay**: the same command as step 3 above, with one more values file.
+
+   ```bash
+   helm upgrade --install poseidon oci://ghcr.io/rapidataai/poseidon-core-charts/poseidon \
+     --version "${POSEIDON_TAG#v}" \
+     --namespace poseidon --create-namespace \
+     -f deploy/values-quickstart.yaml \
+     -f deploy/values-quickstart-exposures.yaml \
+     --set global.imageTag="${POSEIDON_TAG}" \
+     --set images.gateway.repository=ghcr.io/rapidataai/poseidon-core-gateway \
+     --set images.operator.repository=ghcr.io/rapidataai/poseidon-core-operator \
+     --set images.platform.repository=ghcr.io/rapidataai/poseidon-core-platform \
+     --set 'images.modules.repository=ghcr.io/rapidataai/poseidon-core-module-{id}' \
+     --set images.vessel.repository=poseidon-vessel \
+     --set images.vessel.tag=local
+   ```
+
+4. **Open `http://poseidon.localhost`** instead of the port-forward, and sign in as `admin@poseidon.local`. The dashboard moves there because the terminal and the pages it frames sign in on the same site.
+
+5. **Ask for a page.** In a new chat: *"Serve a small example website on port 4000 and give me its link."* The agent publishes it with `/agent/expose` and replies with `http://<name>.<vessel>.poseidon.localhost`; the link opens after one sign-in hop, like every other session host.
+
+</Steps>
+
+`deploy/values-quickstart-exposures.yaml` (a copy of the chart's `helm/poseidon/values-quickstart-exposures.yaml`) sets `gateway.publicURL: http://poseidon.localhost`, `ingress.enabled: true` with `ingress.host: poseidon.localhost`, `vessel.baseDomain: poseidon.localhost`, one Envoy replica, and `ingress.envoy.service: {type: NodePort, nodePort: 30080}`.
+
+## Clean up
+
+Stop the port-forward, then remove the release and its data:
+
+```bash
+kubectl delete vessels --all --all-namespaces --wait   # while the operator runs, or their finalizers keep the namespace terminating
+helm uninstall poseidon --namespace poseidon
+kubectl delete namespace poseidon   # also deletes the bundled Postgres volume and session PVCs
+# kind delete cluster               # if you created the cluster just for this
+```
+
+## Next: keep it, or deploy for your team
+
+**Keeping it for yourself?** This install carries over. [Run It for Yourself](../../self-host/solo-homelab/) adds one values file on top of `deploy/values-quickstart.yaml`, with a one-evening path to your first pull request: k3s networking settings, an https URL you can open from your phone over a private network, a GitHub App, and optionally a disk for transcripts and Restore.
+
+**Deploying for a team?** Nothing in this install carries over to a team deployment. Uninstall it and start fresh; this is what changes:
+
+| Local quickstart | Team deployment |
+| --- | --- |
+| Bundled Postgres in the release namespace | Your own PostgreSQL |
+| `admin@poseidon.local` | OIDC sign-in, with roles mapped from your identity provider |
+| `kubectl port-forward`, or `*.poseidon.localhost` over plain HTTP | Envoy Gateway, wildcard DNS and TLS for session subdomains |
+| `poseidon-vessel:local`, built on your laptop | An org image your CI builds and pushes to a private registry |
+| No Secrets to create | Kubernetes Secrets for the database URL and OIDC |
+| No blob storage | An S3, GCS, or filesystem bucket for the dump and transcripts |
+
+Continue with **[Deploy for Your Team](../../self-host/kubernetes-helm/)**.

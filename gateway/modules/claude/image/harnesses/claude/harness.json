@@ -1,0 +1,33 @@
+{
+  "apiVersion": 1,
+  "processName": "claude",
+  "rendersContext": true,
+  "streamsChat": true,
+  "events": [
+    "session.started",
+    "turn.started",
+    "tool.started",
+    "tool.finished",
+    "turn.waiting",
+    "turn.resumed",
+    "turn.ended",
+    "turn.failed",
+    "subagent.started",
+    "subagent.ended"
+  ],
+  "transcriptStores": [
+    ".claude/projects",
+    ".poseidon-chat-stream.d/panes",
+    "workspace/.poseidon-rewind-done",
+    "sessions/*/.poseidon-rewind-done"
+  ],
+  "mcpToolName": "mcp__{server}__{tool}",
+  "inferenceEnv": [
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN"
+  ],
+  "contextFiles": [
+    "CLAUDE.md"
+  ]
+}

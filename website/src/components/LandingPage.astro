@@ -1,0 +1,303 @@
+---
+import ErrorStory from './ErrorStory.astro';
+import { getImage } from 'astro:assets';
+import DashboardTour from './DashboardTour.astro';
+import ProductGuide from './ProductGuide.astro';
+import sea from '../assets/sea.webp';
+const image = await getImage({ src: sea, format: 'webp', width: 3600, quality: 82 });
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+---
+
+<div class="not-content engraving" style={{ '--sea': 'url(' + image.src + ')' }}>
+  <section class="sea">
+    <div class="hero-content">
+      <div class="copy">
+        <div class="label">
+          Open source <span class="dot" aria-hidden="true"></span> MIT license
+        </div>
+        <h1 id="_top">
+          Your agents.
+          <br />
+          Your cluster.
+        </h1>
+        <p>
+          Run coding agents in isolated Kubernetes pods. Connect them to private services, share team
+          skills and use your existing agent subscriptions.
+        </p>
+        <p>
+          Start tasks from any browser, phone included. Close the laptop and come back to draft PRs in
+          your name.
+        </p>
+        <div class="actions">
+          <a class="start" href={base + 'start/quickstart/'}>
+            Quickstart
+            <svg width="1.5em" height="1em" viewBox="0 0 30 20" fill="none" aria-hidden="true">
+              <path d="M6 10h18m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.6" />
+            </svg>
+          </a>
+          <a class="link nowrap" href={base + 'self-host/kubernetes-helm/'}>
+            Deploy with Helm ↗
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="not-content engraving guide">
+  <ErrorStory {base} />
+  <section class="library" id="dashboard">
+    <div class="bar label">
+      <span>Product tour</span>
+      <span class="line"></span>Field guide
+    </div>
+    <DashboardTour />
+  </section>
+  <ProductGuide />
+  <footer>
+    <span>MIT license</span>
+    <a href="https://github.com/RapidataAI/poseidon-core/releases">Releases ↗</a>
+    <a href="#_top">Back to top ↑</a>
+  </footer>
+</div>
+<style>
+  .guide {
+    max-width: var(--page-width);
+  }
+  .engraving {
+    --page-width: 1774px;
+    --side: 6cqw;
+    margin-inline: auto;
+    container-type: inline-size;
+    --ink: #092b40;
+    --red: #bd3614;
+    --paper: #ffe6bf;
+    color: var(--ink);
+    font-weight: 500;
+    line-height: normal;
+    background: var(--paper);
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--red);
+  }
+  .actions,
+  .bar,
+  footer,
+  .label {
+    display: flex;
+    align-items: center;
+  }
+  .nowrap {
+    white-space: nowrap;
+  }
+  .sea {
+    --art: clamp(72cqw, var(--page-width), 100cqw);
+    background: var(--sea) right bottom / var(--art) 100% no-repeat;
+    position: relative;
+  }
+  /* The leftmost 39% is open water, clear of the trident. */
+  .sea::before {
+    content: '';
+    position: absolute;
+    inset: 0 var(--art) 0 0;
+    background: var(--sea) left bottom / var(--art) 100% no-repeat;
+    transform: scaleX(-1);
+  }
+  .hero-content {
+    width: var(--art);
+    margin-inline: auto;
+    container-type: inline-size;
+    aspect-ratio: 2;
+    position: relative;
+  }
+  .copy {
+    position: absolute;
+    left: var(--side);
+    top: 12%;
+    width: 36%;
+  }
+  .label {
+    font:
+      500 clamp(11px, 0.88cqw, 16px) var(--sl-font-mono),
+      monospace;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    gap: 12px;
+  }
+  .dot {
+    width: 0.3em;
+    height: 0.3em;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  h1 {
+    color: inherit;
+    font: 400 6.7cqw/0.95 var(--display);
+    letter-spacing: -0.064em;
+    margin: 1.55cqw 0;
+  }
+  p {
+    margin: 0;
+    font-size: clamp(16px, 1.32cqw, 26px);
+    line-height: 1.53;
+    letter-spacing: -0.02em;
+    max-width: 33cqw;
+  }
+  .actions {
+    margin-top: 2.25cqw;
+    gap: 2cqw;
+    font-size: clamp(14px, 1.12cqw, 22px);
+  }
+  .start {
+    background: var(--ink);
+    color: #fff1d9;
+    padding: 0 clamp(20px, 1.65cqw, 28px);
+    height: clamp(46px, 3.9cqw, 58px);
+    display: flex;
+    align-items: center;
+    gap: clamp(16px, 1.7cqw, 24px);
+    border-radius: 5px;
+    transition: background 0.2s;
+  }
+  .start:hover {
+    color: white;
+    background: var(--red);
+  }
+  .link {
+    border-bottom: 1px solid;
+    padding: 4px 0;
+  }
+  footer {
+    background: #082738;
+    color: #ffe9c9;
+  }
+  .library {
+    padding: 3cqw var(--side) 7cqw;
+  }
+  .bar {
+    justify-content: space-between;
+    gap: 24px;
+  }
+  .line {
+    flex: 1;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.3;
+  }
+  .library {
+    padding-block: 4vw;
+    background-color: #ffe8c7;
+  }
+  footer {
+    padding: 32px var(--side);
+    gap: 28px;
+    font-size: 14px;
+  }
+  footer span {
+    margin-right: auto;
+  }
+  @media (max-width: 1000px) {
+    .engraving {
+      --side: 4vw;
+    }
+    .hero-content {
+      aspect-ratio: auto;
+      height: 60vw;
+    }
+    .copy {
+      top: 9%;
+      width: 39%;
+    }
+    .actions {
+      gap: 14px;
+    }
+    p {
+      max-width: 38vw;
+    }
+  }
+  @media (max-width: 760px) {
+    .engraving {
+      --side: 6vw;
+    }
+    .hero-content {
+      height: auto;
+    }
+    .sea {
+      background: var(--sea) left top/310% auto;
+      padding-bottom: 85vw;
+    }
+    .sea:after {
+      content: '';
+      position: absolute;
+      inset: auto 0 0;
+      height: 79vw;
+      background: var(--sea) right bottom/158% 100%;
+      mask-image: linear-gradient(transparent, black 12%);
+    }
+    .copy {
+      position: relative;
+      left: 0;
+      padding: 36px var(--side) 0;
+      width: auto;
+      z-index: 1;
+    }
+    h1 {
+      font-size: min(15.7vw, 86px);
+      margin: 19px 0;
+    }
+    p {
+      max-width: 490px;
+    }
+    .actions {
+      margin-top: 24px;
+      gap: 20px;
+    }
+    .start {
+      padding: 0 17px;
+      gap: 12px;
+    }
+    .library {
+      padding-block: 30px 56px;
+    }
+    .bar {
+      gap: 6px;
+    }
+    .label {
+      font-size: 10px;
+      letter-spacing: 0.04em;
+    }
+    footer {
+      font-size: 12px;
+      gap: 12px;
+    }
+  }
+  @media (max-width: 370px) {
+    .actions {
+      gap: 12px;
+      font-size: 13px;
+    }
+    .start {
+      padding: 0 12px;
+    }
+    .bar.label,
+    .bar .label {
+      font-size: 9px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .start {
+      transition: none;
+    }
+  }
+  .library .label {
+    font: 500 clamp(13px, 0.95vw, 16px)/1.4 var(--sl-font);
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .line {
+    visibility: hidden;
+  }
+</style>

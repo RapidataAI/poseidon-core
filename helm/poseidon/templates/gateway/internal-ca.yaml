@@ -1,0 +1,19 @@
+{{- if and .Values.vessel.sessionCertIssuer (not .Values.gateway.trustBundle.configMapName) }}
+# Only its ca.crt is used: the gateway trusts the internal CA vessels trust.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: poseidon-gateway-internal-ca
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  secretName: poseidon-gateway-internal-ca
+  issuerRef:
+    name: {{ .Values.vessel.sessionCertIssuer }}
+    kind: ClusterIssuer
+    group: cert-manager.io
+  dnsNames:
+    - poseidon-gateway.{{ include "poseidon.namespace" . }}.svc
+{{- end }}

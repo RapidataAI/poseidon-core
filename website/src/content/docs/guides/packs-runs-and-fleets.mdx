@@ -1,0 +1,98 @@
+---
+title: Managing Packs, Write Runs & Fleets
+description: Practical workflows for managing versioned org and personal packs, reviewing write runs and MCP change sets, and splitting multi-repo work into a fleet.
+sources:
+  - docs/design/packs-and-context.md
+  - docs/design/write-access.md
+  - docs/design/feature-orchestration.md
+  - packs/platform/skills/manage-packs/SKILL.md
+  - packs/platform/skills/manage-secrets/SKILL.md
+  - packs/modules/write-runs/skills/request-write-run/SKILL.md
+  - packs/modules/splits/skills/decompose-feature/SKILL.md
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components';
+
+Once you are comfortable shipping single-repo PRs, four workflows let your team standardize agent behavior, approve external actions, run safe operational scripts, and coordinate multi-repo changes.
+
+## Managing packs and secrets
+
+Open **Settings › What sessions get** to see the exact context stack that loads into your sessions: **You** (personal pack, secrets, and synced personal memory—which you can inspect or revert like any pack), **your organization** (org pack and org secrets), and **Poseidon** (read-only platform and enabled module packs). See [Packs, Secrets, MCP & Memory](../../concepts/packs-and-context/) for how layers and pinning work.
+
+### Example skill (`skills/release-checklist/SKILL.md`)
+
+A skill is a Markdown file with short YAML frontmatter so agents know when to load it:
+
+```markdown
+---
+name: release-checklist
+description: Verify changelog, migrations, and smoke tests before tagging a service release.
+---
+
+# Release checklist
+
+1. Confirm all database migrations are backwards-compatible with the previous binary.
+2. Run the service test suite and paste the summary into the PR body.
+3. Open a draft PR and list any rollout steps needed before merging.
+```
+
+### Publishing and reverting a skill or rule
+
+<Steps>
+1. **Choose the right layer:** Put personal preferences (such as formatting rules or personal workflows) in **You**; put shared repo catalogs, coding standards, and team runbooks in the **org pack**.
+2. **Edit in Settings or ask an agent:** Admins can edit org pack files directly in Settings. Engineers can also ask an agent in any chat to save a rule or skill for them.
+3. **Review proposals when required:**
+   - Any agent edit touching approval-protected paths (such as `mcp/` or `profiles/`) parks as a **proposed revision** in the chat and your Inbox until you approve it.
+   - Any org-pack edit proposed by a non-admin's agent parks in every **admin's Inbox**; approving or rejecting wakes the proposing chat with the outcome.
+4. **Apply or roll back:** Every publish creates an immutable revision. New sessions pick up the latest live revision automatically; running sessions show pending updates on their session card and load them when you click **Restart pod**. To roll back a bad change, select an earlier revision in Settings and republish it.
+</Steps>
+
+### Managing secrets safely
+
+- Add personal or org environment variables in **Settings › What sessions get** (personal values override org values of the same name).
+- Never paste secrets into pack YAML or Markdown files—reference `${ENV_VAR}` in `mcp/<id>.yaml` and store the value in the secrets layer so it only ever loads into memory, never onto the workspace disk.
+- For credentials that should **only** exist during an approved write run (never in normal agent sessions), store them in the separate **run secrets** section.
+
+## Approving MCP write change sets
+
+When your deployment enables OAuth MCP brokering (`mcp` module), read-only MCP calls run automatically, while write calls (such as creating calendar events, updating documents, or posting messages) are held as a **change set**:
+
+1. Inspect the **MCP change set** card in the chat or **Inbox**—it lists the exact server, tool names, and arguments in order.
+2. Click **Approve** to execute the calls once under your connected account, or **Reject** to cancel and notify the agent.
+3. If the agent adds another write call while the card is open, the change set hash changes and requires a fresh review.
+
+## Running an approval-gated write run
+
+Requires the **write-runs** feature to be enabled by your platform team (see [Approval-Gated Write Runs](../../concepts/write-runs/)). Start with the harmless `noop` capability to verify the review loop end-to-end before using live write capabilities.
+
+<Steps>
+1. **Ask the agent to prepare and dry-run:** Describe the operational change (for example, *"Replay the failed messages from `orders.dlq` after verifying how many exist"*). The agent investigates read-only, writes a focused script (≤ 200 lines / 16 KiB), dry-runs what it can, and submits a write-run proposal with the required capability and blast-radius summary.
+2. **Inspect the approval card** (in the chat or **Inbox › Write runs**):
+   - Read the exact script bytes and arguments—approval is hash-pinned to those exact bytes.
+   - Check the requested capabilities, any structured access grants, and any automated lint warnings (such as `curl | bash`, `eval`, or sourcing a workspace file).
+   - **Check what files the script reads:** Hash-pinning locks the script itself, not mutable data files inside `/data`—verify any input files before approving.
+   - Check the grant budget and expiry (defaults to 1 run / 30 min; widen only when needed).
+3. **Approve & run (or reject with feedback):**
+   - Clicking **Approve & run** starts the script immediately on the separate runner and streams output back to the chat and immutable audit log.
+   - Clicking **Reject** with a reason wakes the agent so it can revise and submit a fresh proposal.
+4. **Graduate repeat scripts into code:** If your team approves the same operational script twice, turn it into a reviewed CLI command or service endpoint via a normal PR.
+</Steps>
+
+<Aside type="tip">
+  You do not have to wake a **Sleeping** vessel before clicking **Approve & run**—Poseidon wakes and dispatches the run automatically.
+</Aside>
+
+## Splitting large work into a fleet
+
+Requires the **splits** feature to be enabled by your platform team (see [Fleets & Task Splitting](../../concepts/fleets-and-splits/)).
+
+Use a **fleet** when a feature crosses repository boundaries or naturally splits into independently reviewable PRs (for example, a backend API change, a frontend UI update, and a client SDK bump). Avoid splitting single-repo work that belongs in one PR.
+
+<Steps>
+1. **Start one flagship chat** describing the overall feature and constraints. Ask the agent to design the split first if the cross-repo interface matters.
+2. **Review the decomposition proposal:**
+   - Small splits inside the auto-approval budget (up to depth 3, up to 5 auto-spawned vessels, same/inherited model, no higher effort, `standard` machine profile, non-detached) spawn automatically.
+   - Larger splits, a different model, higher effort, a non-standard machine profile, or `detached` top-level tasks (independent sessions not rolled up under the flagship) park an approval card in the chat and Inbox. Edit subtask goals, remove unnecessary children, or adjust each child's model/effort before approving.
+3. **Track and review independently:** Each fleet vessel runs in its own pod with its own disk, branch, and PR. Children inherit the flagship's share permissions and send a completion summary back to the flagship when their PR finishes.
+4. **Integrate in order:** Review and merge child PRs in dependency order (for example, schema/API before client/UI), messaging individual child chats if any PR needs follow-up fixes.
+</Steps>

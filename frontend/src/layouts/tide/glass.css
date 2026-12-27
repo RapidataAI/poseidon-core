@@ -1,0 +1,99 @@
+/* The Glass theme: a dark palette made to be seen through. Its layout below mixes it with transparency
+   over the wallpaper; outside the islands (Storybook, an overlay) it reads solid. */
+[data-theme="glass"] {
+  color-scheme: dark;
+  --radius: 12px;
+  --backdrop: #0c0d14;
+  --surface-app: #12131c; --surface-panel: #161722; --surface-card: #1f2130; --surface-inset: #10111a;
+  --surface-hover: rgba(205, 214, 244, 0.08); --surface-active: rgba(137, 145, 250, 0.2);
+  --border-hairline: rgba(205, 214, 244, 0.12); --border-strong: rgba(205, 214, 244, 0.24); --border-focus: #a5adfb;
+  --text-strong: #eef0fb; --text-body: #cdd3ea; --text-muted: #9ea4c2; --text-faint: #737996;
+  --brand: #6366f1; --accent-live: #a6e3a1; --accent-cyan: #89dceb;
+  --status-running: #a6e3a1; --status-pending: #f9e2af; --status-sleeping: #9399b2;
+  --status-done: #a6e3a1; --status-failed: #f38ba8; --status-review: #f9e2af;
+  --status-blocked: #f38ba8; --status-merged: #cba6f7; --status-planning: #89dceb; --status-waiting: #b4befe;
+  --agent-orange: #fab387; --agent-green: #a6e3a1; --agent-violet: #cba6f7; --agent-blue: #89b4fa; --agent-pink: #f5c2e7; --agent-amber: #f9e2af;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4); --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.6);
+  --shadow-frame: 0 10px 40px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, 0.8);
+}
+
+/* The root is the stacking context, so each island's frost sits above the wallpaper and below its content.
+   GlassFrame sets the reader's --glass-opacity, --glass-blur, --glass-dim and --glass-wallpaper on it. */
+.glass-layout {
+  --glass-tint: color-mix(in srgb, var(--surface-panel) var(--glass-opacity), transparent);
+  /* Cards and sticky bars keep their lead over the tint at any opacity, and turn solid with it. */
+  --glass-solid: color-mix(in srgb, var(--surface-panel) calc(var(--glass-opacity) + (100% - var(--glass-opacity)) * 0.76), transparent);
+  --glass-card: color-mix(in srgb, var(--surface-card) calc(var(--glass-opacity) + (100% - var(--glass-opacity)) / 3), transparent);
+  --glass-inset: color-mix(in srgb, var(--surface-inset) calc(var(--glass-opacity) * 0.95), transparent);
+  --glass-line: color-mix(in srgb, var(--border-hairline) 60%, transparent);
+  --glass-edge: color-mix(in srgb, var(--text-strong) 13%, transparent);
+  --glass-shade: color-mix(in srgb, var(--backdrop) var(--glass-dim), transparent);
+  isolation: isolate;
+  background-color: var(--backdrop);
+  background-image: linear-gradient(var(--glass-shade), var(--glass-shade)), var(--glass-wallpaper, none);
+  background-position: center;
+  background-size: cover;
+}
+
+/* The frost is a layer behind the island, never a filter on it: a filtered box would become the
+   containing block of every position:fixed overlay inside it. */
+.glass-layout .glass-island {
+  --border-hairline: var(--glass-line);
+  position: relative;
+  border: 1px solid var(--glass-edge);
+  border-radius: calc(var(--radius) + 6px);
+  box-shadow: var(--shadow-frame);
+}
+.glass-layout .glass-island::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+  pointer-events: none;
+}
+/* Once the blurred wallpaper is drawn (frost.ts) the islands show that: a live filter blurs again on every keystroke. */
+.glass-layout[data-frost] .glass-island::before {
+  background: linear-gradient(var(--glass-tint), var(--glass-tint)), var(--glass-frost) center / cover fixed;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* A part that renders nothing (a section with one page has no page list) leaves no empty island. */
+.glass-layout .glass-island:empty {
+  display: none;
+}
+
+/* Inside an island the parts' page and panel fills go clear; the tokens themselves stay, since a
+   pill's text or an avatar's ring is drawn in them too. A sticky bar keeps a near-solid one. */
+.glass-layout .glass-island :is(.bg-surface-app, .bg-surface-panel, .bg-backdrop) {
+  background-color: transparent;
+}
+.glass-layout .glass-island .sticky:is(.bg-surface-app, .bg-surface-panel) {
+  background-color: var(--glass-solid);
+}
+.glass-layout .glass-island .bg-surface-card {
+  background-color: var(--glass-card);
+}
+/* A comment card or a popover floats over the text it is on, so it stays solid to be readable. */
+.glass-layout .glass-island :is([data-part="description-card"] .bg-surface-card, [data-part="popover"]) {
+  background-color: var(--surface-card);
+}
+/* Code reads badly over a wallpaper, so a diff's file card stays solid. */
+.glass-layout .glass-island [data-part="diff-file"] {
+  background-color: var(--surface-panel);
+}
+.glass-layout .glass-island .bg-surface-inset {
+  background-color: var(--glass-inset);
+}
+.glass-layout .glass-island :is(.from-surface-panel, .via-surface-panel) {
+  --tw-gradient-from: transparent;
+  --tw-gradient-via: transparent;
+}
+.glass-layout .glass-island > :is(header, aside, nav) {
+  border-color: transparent;
+}

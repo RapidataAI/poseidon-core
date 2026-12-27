@@ -1,0 +1,25 @@
+{
+  "name": "Poseidon",
+  "short_name": "Poseidon",
+  "description": "Agent orchestrator — chats with coding agents in their own sandboxes.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#060b16",
+  "theme_color": "#007efb",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

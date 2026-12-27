@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# tool.finished after a browser_* tool: marks that this session drove the browser, so pr-body.d/recording links
+# its clip even before the clip finalizes (on browser_close, session end or the idle-sleep SIGTERM). Never fails.
+set -uo pipefail
+
+cat >/dev/null 2>&1 || true
+
+DATA_DIR="${DATA_DIR:-/data}"
+rec_root="${DATA_DIR}/recordings"
+mkdir -p "${rec_root}" 2>/dev/null || true
+touch "${rec_root}/.used" 2>/dev/null || true
+
+exit 0

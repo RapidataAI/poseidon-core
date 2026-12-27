@@ -1,0 +1,37 @@
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRole
+metadata: {name: data-ops}
+spec:
+  rules:
+    - permissions: ["write-runs.use"]
+      resources: ["mongo-write"]
+    - permissions: ["dbexplorer.*"]
+---
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRole
+metadata: {name: typo}
+spec:
+  rules:
+    - permissions: ["write-run.use"]
+---
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRole
+metadata: {name: narrowed}
+spec:
+  rules:
+    - permissions: ["dbexplorer.write"]
+      resources: ["prod"]
+---
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRole
+metadata: {name: member}
+spec:
+  rules:
+    - permissions: ["write-runs.use"]
+---
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRole
+metadata: {name: shape}
+spec:
+  rules:
+    - permission: ["write-runs.use"]

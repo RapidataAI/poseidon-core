@@ -1,0 +1,3 @@
+#!/bin/sh
+cat >/dev/null
+touch "${DATA_DIR:-/data}/.fixture-hook-ran"

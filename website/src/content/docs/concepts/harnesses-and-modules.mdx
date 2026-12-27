@@ -1,0 +1,117 @@
+---
+title: Harnesses & Feature Modules
+description: How Poseidon separates agent harness adapters from gateway registration, and how its modular monolith composes compiled-in and out-of-tree feature modules.
+sources:
+  - gateway/modules/all/core.go
+  - docs/design/harness-boundary.md
+  - docs/design/harness-contract.md
+  - docs/design/modules.md
+  - images/platform/Dockerfile
+  - examples/org/image/Dockerfile
+  - helm/poseidon/values.yaml
+  - pkg/harness/pane.go
+  - .github/workflows/release.yml
+  - operator/run/run.go
+  - helm/poseidon/templates/_helpers.tpl
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Poseidon is extensible along two independent axes: **which coding agent runs inside a vessel** (harnesses) and **which control-plane features run in the gateway and dashboard** (feature modules).
+
+## The harness boundary (`pkg/harness`)
+
+Rather than baking Claude Code keystrokes into the operator, Poseidon's harness layer defines a capability contract covering seven responsibilities. Four are **mandatory** (adapters missing them fail validation at test time):
+
+| Capability | Mandatory? | What it guarantees |
+| --- | --- | --- |
+| **1. Readiness** | No | Detecting when the TUI or daemon can accept input |
+| **2a. Deliver** | No (pane fallback always exists) | Getting a prompt in (`pane` keystrokes or `protocol` socket/HTTP) |
+| **2b. Confirm** | **Yes** | Proving the prompt entered the conversation against a PVC receipt |
+| **3. Observe** | No | Emitting turn-lifecycle and per-tool activity events |
+| **4. Transcript** | No | Reading back what the agent said for chat streaming |
+| **5. Resume** | **Yes** | Surviving pod sleep/wake against the session PVC |
+| **6. Ask** | **Yes** | Putting a question to a human and **ending the turn** (never blocking a pod that may sleep for days) |
+| **7. Configure** | **Yes** | Wiring model, effort, instructions (`AGENTS.md` / rules), skills, and MCP |
+
+Every vessel runs a `tmux` session with a live TUI pane unconditionally—even for protocol-driven harnesses—so engineers always have an escape hatch to inspect or steer a wedged session in the browser terminal.
+
+### Supported today
+
+Each release publishes these images: `poseidon-core-os`, `-platform`, `-gateway`, `-operator`, `-module-browser`, `-module-claude` and `-module-openrouter`. That decides which harnesses a deployment can run without writing code:
+
+| Harness | Runs from what core publishes? | What you supply |
+| --- | --- | --- |
+| **Claude Code** | Yes, with one image you build | An org image `FROM poseidon-core-os` that adds the Claude Code binary (no public image may ship it), and `modules.claude.enabled: true`. The harness around it is the published `poseidon-core-module-claude` |
+| **OpenCode** | Yes | Nothing to build: the published `poseidon-core-module-openrouter` image carries the CLI. Enable `modules.openrouter` and give it an OpenRouter key or an OpenAI-compatible endpoint |
+| **Any other agent CLI** (e.g. a Codex CLI module you write) | No | An out-of-tree harness module: the same four pieces as any harness module, built in ([below](#add-your-own-harness-pane-or-protocol)) |
+
+### Adapters vs. binaries vs. gateway registration
+
+Three separate layers determine whether a harness can run in your deployment—do not conflate them:
+
+| Harness | Adapter in `pkg/harness` | Delivery mode | Where the CLI binary lives | Registered in `poseidon-core` gateway? |
+| --- | --- | --- | --- | --- |
+| **Claude Code** (`claude`) | Core (`claude` module) | `pane` | **Your org image** (`examples/org/image/Dockerfile`) — never in public images | **Yes** (opt-in via `modules.claude.enabled: true`) |
+| **OpenCode** (`opencode`) | Core (`openrouter` module) | `protocol` | Published **`poseidon-core-module-openrouter`** module image (MIT) | **Yes** (opt-in via `modules.openrouter.enabled: true`) |
+| **Your own harness** (e.g. a Codex CLI module you write) | `harness.Pane` or `harness.Protocol`, in your operator build | `pane` or `protocol` | Module image (`module.json`) or org image (`/usr/local/bin`) | Out-of-tree module (`Manifest.Agents`) |
+
+<Aside type="note">
+  A harness adapter existing in `pkg/harness` does **not** make it launchable by itself. Every spawn checks the gateway's registered agents, refusing any harness or model prefix not claimed by an enabled module's `Manifest.Agents`. On Claude Code, you can also route models through Anthropic directly, a Codex proxy provider, or `openrouter/` model IDs when configured.
+</Aside>
+
+## Add your own harness: pane or protocol
+
+A third party can add an agent CLI without forking core. It cannot do it with configuration alone: you compile a small gateway module and an operator adapter into your own gateway and operator images, and ship a harness directory ([Extending Poseidon](../../extend/extending-poseidon/#3-adding-a-harness-core-does-not-ship) lists the four pieces). The adapter comes in two styles, both built from data in `pkg/harness`:
+
+| | Pane (`harness.Pane`) | Protocol (`harness.Protocol`) |
+| --- | --- | --- |
+| Fits | An interactive TUI, driven like a person at the keyboard | A CLI with its own daemon or API that accepts a prompt |
+| In core | Claude Code | OpenCode |
+| How a prompt gets in | Pasted into the tmux pane | An in-pod helper you write, run as `<Deliver> deliver <workdir> <entry id> [final]` |
+| Readiness | A regex (`AgentRe`) matched against the pane | A `Ready` command that exits 0 |
+| Confirmation | Against the PVC receipt: the submit marker if your hooks write it, otherwise an emptied composer (read through your `Composer` filter) | Against the PVC receipt, like every harness |
+| Fork and rewind | Possible: `PaneSpec` has `Fork` and `Rewind` hooks; the descriptor's `Adapter` carries them to the gateway | Fork only: `ProtocolSpec` has a `Fork` hook, no `Rewind` |
+| Human escape hatch | The pane is the agent | A tmux pane still runs, so engineers can inspect and steer in the browser terminal |
+
+What either style gets without extra work: queued prompts that survive sleep and wake, interrupt and kill, `AGENTS.md` and the skill list (or your own `render-settings`), MCP servers passed to your `render-mcp`, and transcript snapshots of the paths your `harness.json` lists. What it gets only if you wire it: the tool log, activity and chat relay (your wrapper's hooks must call Poseidon's hook scripts), agent traces (your CLI or a shim must export them), chat titles and reply suggestions (your `title` and `suggest` scripts).
+
+Practical limits of pane harnesses:
+
+- Readiness and confirmation read the screen. A CLI release that changes its prompt glyph or composer layout can break delivery until you update `AgentRe` or the filter, so pin the CLI version in your image.
+- Questions must end the turn. A CLI whose question tool blocks waiting for input has to run with that tool off, or a sleeping pod waits forever.
+- `images.modules.repository` is one template for every enabled module, tagged with the platform's tag. A harness shipped in your own module image therefore has to be published under that same template, next to copies of any core module images you enable.
+
+## Modular monolith: core + switchable feature modules
+
+The gateway is a single Go binary (with an embedded React SPA) compiled from **core**—vessel lifecycle, chat, OIDC auth, credentials, packs, Inbox, and PR tracking—plus switchable **feature modules** (`pkg/moduleapi`).
+
+Each module owns:
+- Its own PostgreSQL schema and migrations;
+- Its routes per auth surface (`Dashboard`, `Agent`, `Webhook`, `Sidecar`, `Page`, `Public`);
+- Its background workers and dashboard UI (`defineModule` in `@poseidon/dashboard`);
+- Optional skills and rules that fold into vessels only when the module is on.
+
+Modules never import each other directly (enforced at build time); related modules share typed interfaces through `Host.Services()`. When a module is switched off in Helm, its routes fail closed with `404 module_disabled` and its skills are omitted from vessel workspaces.
+
+### Core modules in `poseidon-core`
+
+**Compiled in does not mean enabled**: no agent harness module is enabled by default. Setting `modules.preset: core` enables **`dump` and `transcripts`**; every other core module—including `claude`—is opt-in via `modules.<id>.enabled: true`.
+
+| Module | Default / Preset | What it provides |
+| --- | --- | --- |
+| `browser` | Off (opt-in) | Headless Chromium, Playwright MCP, and verification recordings in `poseidon-core-module-browser`. |
+| `claude` | Off (opt-in) | Registers the `claude` harness and `claude-*` models (`modules.claude.enabled: true`); ships the harness, never the CLI, in `poseidon-core-module-claude`. |
+| `dump` | `preset: core` | Persistent artifact/HTML/screenshot uploads backed by blob storage. |
+| `github` | Off (opt-in) | GitHub App workload tokens, PR attribution, and webhook/poll wake-ups. |
+| `transcripts` | `preset: core` | Turn-end transcript snapshots to blob storage, powering **Restore chat** after disk retention. |
+| `mcp` | Off (opt-in) | Gateway-brokered OAuth MCP servers, read-only tool filtering, and approval-gated write change sets. |
+| `memory` | Off (opt-in) | Three-way synced personal memory across vessels plus periodic consolidation. |
+| `openrouter` | Off (opt-in) | Registers the `opencode` harness, `openrouter/` models, and optional OpenAI-compatible endpoints; ships the MIT `opencode` CLI and harness in `poseidon-core-module-openrouter`. |
+| `splits` | Off (opt-in) | Recursive fleet decomposition, auto-approval budgets, and approval cards. |
+| `threads` | Off (opt-in) | Shared comment-thread storage service used by review and document modules. |
+| `write-runs` | Off (opt-in) | Approval-gated, hash-pinned operational script execution via sidecar or standalone run pods. |
+
+### Out-of-tree modules
+
+Capabilities outside that core list—chat-platform bots, VCS webhook automation, custom workflow UIs, and additional agent registrations—are built out-of-tree against `pkg/moduleapi` and `@poseidon/dashboard` and compiled into a deployment's gateway binary. A deployment never writes that binary's `main.go`: it lists each source repository, its version and the module ids it wants in `poseidon.yaml`, and `poseidon-build` generates the gateway, the operator (with any harness adapters), the dashboard, each module's vessel image and the Helm values that name them. See [Extending Poseidon](../../extend/extending-poseidon/#compile-it-into-your-deployment).

@@ -1,0 +1,15 @@
+
+  Fixture CLI 1.0
+
+  1 optional MCP server unavailable (ctrl+o to expand)
+
+❯ first fixture turn                                                            
+
+◆ echo: first fixture turn
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Fixture prompt that is long enough to wrap across two composer rows in an 
+  eighty column pane, https://example.com/a/very/long/url/that/keeps/going/and/ 
+  going second line                    
+────────────────────────────────────────────────────────────────────────────────
+  echo · /data/workspace · YOLO

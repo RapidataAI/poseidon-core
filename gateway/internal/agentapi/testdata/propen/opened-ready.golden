@@ -1,0 +1,2 @@
+200 application/json
+{"url":"https://github.com/example-org/some-repo/pull/7","number":7,"draft":false,"author":"octocat","attributed":true,"readyReason":"this chat opens its PRs ready for review by design (an unattended chat: nobody watches it to mark them ready), so draft was overridden; do not convert the PR back to draft"}

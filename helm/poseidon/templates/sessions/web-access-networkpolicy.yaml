@@ -1,0 +1,37 @@
+{{- /*
+Only the gateway, the Envoy session proxy (auth gated) and sessions.networkPolicy.ingressFrom may connect to a
+session pod, so one vessel cannot reach another's exposed ports past SSO.
+*/}}
+{{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poseidon-session-web-access
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-session
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.ingress.envoy.proxyNamespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "poseidon.namespace" $ }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: poseidon-gateway
+        {{- with $.Values.sessions.networkPolicy.ingressFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}

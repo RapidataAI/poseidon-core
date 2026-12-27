@@ -1,0 +1,35 @@
+# Universal exclusions — none of the four image builds (agent, vessel,
+# gateway, operator) need these. Anything image-specific stays off this
+# list; each Dockerfile COPYs only what it needs, so sibling subdirs
+# cost at most a few KB of extra context per build.
+.git/
+.github/
+.claude/
+.env*
+credentials.json
+bin/
+# Host-built Go binaries. Every image compiles its own in a builder stage, so one
+# left over from a local `go build` only inflates the context each build ships.
+/poseidon
+/poseidon-init
+/poseidon-app
+/poseidon-gateway
+gateway/poseidon-gateway
+test/
+hack/
+helm/
+config/
+agent-run.jsonl
+agent/runs/
+*.tfstate
+*.log
+# Frontend: node_modules is huge and reinstalled in the Dockerfile's frontend
+# stage; dist is regenerated there too (the authoritative build), so keep stale
+# local builds out of the context.
+frontend/node_modules/
+frontend/dist/
+gateway/internal/web/dist/
+website/
+# A deployment's dashboard build and Storybook output, rebuilt in its own image stages.
+*/web/dist/
+**/storybook-static/

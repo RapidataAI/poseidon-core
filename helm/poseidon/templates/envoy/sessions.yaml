@@ -1,0 +1,145 @@
+{{- /*
+Per session namespace: the shared *.<baseDomain> Gateway the operator's <vessel>.<base> routes attach to,
+and the policies every operator-written route gets by label (operator/internal/controller/exposure_gateway.go).
+A vessel's own Gateway carries *.<vessel>.<base> with its own cert; SNI picks the longer match.
+The release namespace gets the policies but not the Gateway (one *.<base> listener per VIP): an owner left there
+from before sessions.namespace would else get SSO routes with no extAuth.
+*/}}
+{{- if and .Values.ingress.enabled .Values.vessel.baseDomain }}
+{{- $gwNs := include "poseidon.namespace" . }}
+{{- $http := eq (include "poseidon.sessionScheme" .) "http" }}
+{{- $sessionNs := include "poseidon.sessionNamespaces" . | fromJsonArray }}
+{{- range $nsIndex, $ns := include "poseidon.credentialNamespaces" . | fromJsonArray }}
+{{- with $ }}
+{{- $shared := has $ns $sessionNs }}
+{{- if $shared }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: poseidon-sessions
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sessions
+spec:
+  gatewayClassName: {{ .Values.ingress.envoy.gatewayClassName }}
+  listeners:
+    {{- if $http }}
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: "*.{{ .Values.vessel.baseDomain }}"
+    {{- else }}
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "*.{{ .Values.vessel.baseDomain }}"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: poseidon-sessions-tls
+    {{- end }}
+{{- end }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: poseidon-sessions
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  {{- if $shared }}
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: poseidon-sessions
+  {{- end }}
+  targetSelectors:
+    - kind: Gateway
+      matchLabels:
+        app.kubernetes.io/managed-by: poseidon
+  timeout:
+    {{- toYaml .Values.ingress.envoy.clientTimeout | nindent 4 }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: poseidon-sessions
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  targetSelectors:
+    - kind: HTTPRoute
+      matchLabels:
+        app.kubernetes.io/managed-by: poseidon
+  timeout:
+    {{- toYaml .Values.ingress.envoy.backendTimeout | nindent 4 }}
+  {{- with .Values.ingress.envoy.compressor }}
+  compressor:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  # The gateway serves the wake page on this path (web.WakePath); Envoy follows the redirect itself.
+  responseOverride:
+    - match:
+        statusCodes:
+          - type: Range
+            range: {start: 502, end: 504}
+      redirect:
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /__poseidon/wake
+{{- if or .Values.gateway.oidc.enabled .Values.gateway.localAuth.enabled }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: poseidon-sessions-sso
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  targetSelectors:
+    - kind: HTTPRoute
+      matchLabels:
+        app.kubernetes.io/managed-by: poseidon
+        poseidon.codes/sso: "true"
+  extAuth:
+    headersToExtAuth: [cookie, X-Poseidon-Wake-Auth]
+    http:
+      backendRefs:
+        - name: poseidon-gateway
+          namespace: {{ $gwNs }}
+          port: {{ .Values.gateway.port }}
+      # Envoy appends the original path; the gateway serves /auth/verify/ for it.
+      path: /auth/verify
+      # The vessel's audit proxy refuses terminal and editor requests without X-Poseidon-Pod-Auth (internal/podauth).
+      headersToBackend: [cookie, X-Auth-User-Email, X-Auth-User-Name, X-Poseidon-Access-Id, X-Poseidon-Pod-Auth, X-Poseidon-Wake-Auth]
+{{- end }}
+{{- if ne $ns $gwNs }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: poseidon-gateway-from-{{ $ns }}
+  namespace: {{ $gwNs }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ $ns }}
+    - group: gateway.envoyproxy.io
+      kind: SecurityPolicy
+      namespace: {{ $ns }}
+  to:
+    - group: ""
+      kind: Service
+      name: poseidon-gateway
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

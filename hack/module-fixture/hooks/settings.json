@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "tool.finished": [
+      {"matcher": "mcp/fixture/.*", "hooks": [{"type": "command", "command": "${MODULE}/hooks/mark"}]}
+    ]
+  }
+}

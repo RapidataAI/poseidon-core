@@ -1,0 +1,5 @@
+{
+  "apiVersion": 1,
+  "transcriptStores": [".fixture"],
+  "events": ["turn.started", "turn.ended"]
+}

@@ -1,0 +1,12 @@
+# Google has no dynamic registration: the org's Google OAuth client (modules.mcp.oauthClients) is the
+# client. Without access_type=offline and prompt=consent Google returns no refresh token.
+url: https://drivemcp.googleapis.com/mcp/v1
+auth: oauth
+title: Google Drive
+oauth:
+  scopes: https://www.googleapis.com/auth/drive.readonly
+  authorizeParams:
+    access_type: offline
+    prompt: consent
+tools:
+  allow: [search_, read_, get_, list_, download_]

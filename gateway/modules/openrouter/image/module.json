@@ -1,0 +1,6 @@
+{
+  "apiVersion": 1,
+  "id": "openrouter",
+  "path": ["bin"],
+  "harnesses": "harnesses"
+}

@@ -1,0 +1,26 @@
+{{- $issuer := .Values.ingress.clusterIssuer }}
+{{- if and .Values.vessel.baseDomain $issuer (ne (include "poseidon.sessionScheme" .) "http") }}
+{{- range $nsIndex, $ns := include "poseidon.sessionNamespaces" . | fromJsonArray }}
+{{- if $nsIndex }}
+---
+{{- end }}
+{{- with $ }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: poseidon-sessions-tls
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sessions
+spec:
+  secretName: poseidon-sessions-tls
+  issuerRef:
+    name: {{ $issuer }}
+    kind: ClusterIssuer
+    group: cert-manager.io
+  dnsNames:
+    - "*.{{ .Values.vessel.baseDomain }}"
+{{- end }}
+{{- end }}
+{{- end }}

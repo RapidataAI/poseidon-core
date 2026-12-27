@@ -1,0 +1,44 @@
+# Poseidon's default. Sections are drawn top to bottom in this order and pick chats in the same
+# order, except: needs-you and stale-asks always pick first, after background and any section a
+# module protects to pick ahead of them, and the else section picks last. Each running module's
+# sections follow.
+#
+# Needs you is every chat whose move is yours (state = "you": an ask, a held write, a failure, a
+# review). A later layer adds a trigger by widening the let: let needs_you = needs_you or <condition>.
+# Needs you and Asks waiting over 2 weeks both read the let, so both pick up every layer's triggers.
+let needs_you = state = "you"
+section needs-you "Needs you"
+  when needs_you and touched within 14d
+section stale-asks "Asks waiting over 2 weeks"
+  when needs_you
+  fold
+section waiting "Waiting"
+  when state = "waiting"
+section working "Working"
+  when state = "working"
+section open "Open"
+  when not done and touched within 7d
+  page 50
+section earlier "Earlier"
+  else
+  fold
+  page 50
+section done "Done"
+  when done
+  group week(touched)
+  fold
+  page 20
+
+# Background holds the chats a module spawned for nobody to watch (taint is set): they ask nothing
+# of Needs you. Hidden by default; a later layer turns it on with: section background "…" / show.
+section background "Background"
+  when taint
+  hide
+  page 50
+
+# Tabs: each tab shows the chats its when picks; the sections above then place them.
+tab all "All"
+tab mine "Mine"
+  when not shared
+tab shared "Shared"
+  when shared

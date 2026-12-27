@@ -1,0 +1,161 @@
+{{- if .Values.postgresql.enabled }}
+{{- if .Values.database.externalSecret.enabled }}
+{{- fail "postgresql.enabled and database.externalSecret.enabled are mutually exclusive" }}
+{{- end }}
+{{- $ns := include "poseidon.namespace" . }}
+{{- $clusterDomain := .Values.global.clusterDomain | default "cluster.local" | trimSuffix "." }}
+{{- $user := .Values.postgresql.auth.username | default "poseidon" }}
+{{- $db := .Values.postgresql.auth.database | default "poseidon" }}
+{{- $secretName := .Values.postgresql.auth.existingSecret | default .Values.database.urlSecretName }}
+{{- if not .Values.postgresql.auth.existingSecret }}
+{{- $existing := lookup "v1" "Secret" $ns $secretName }}
+{{- $password := .Values.postgresql.auth.password }}
+{{- if and (not $password) $existing (hasKey ($existing.data | default dict) "POSTGRES_PASSWORD") }}
+{{- $password = index $existing.data "POSTGRES_PASSWORD" | b64dec }}
+{{- end }}
+{{- if not $password }}
+{{- $password = randAlphaNum 24 }}
+{{- end }}
+{{- $encUser := replace "+" "%20" (urlquery $user) }}
+{{- $encPassword := replace "+" "%20" (urlquery $password) }}
+{{- $encDB := replace "+" "%20" (urlquery $db) }}
+{{- $dbURL := printf "postgres://%s:%s@poseidon-postgresql.%s.svc.%s.:5432/%s?sslmode=disable" $encUser $encPassword $ns $clusterDomain $encDB }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: {{ $password | quote }}
+  {{ .Values.database.urlSecretKey }}: {{ $dbURL | quote }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: poseidon-postgresql
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: poseidon-postgresql
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: poseidon-postgresql
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+spec:
+  serviceName: poseidon-postgresql
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-postgresql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: poseidon-postgresql
+        app.kubernetes.io/component: postgresql
+        {{- with include "poseidon.podLabels" . }}{{ . | nindent 8 }}{{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "poseidon.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgresql
+          image: {{ printf "%s:%s" .Values.postgresql.image.repository .Values.postgresql.image.tag | quote }}
+          imagePullPolicy: {{ .Values.postgresql.image.pullPolicy | default "IfNotPresent" }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          env:
+            - name: POSTGRES_USER
+              value: {{ $user | quote }}
+            - name: POSTGRES_DB
+              value: {{ $db | quote }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: POSTGRES_PASSWORD
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", {{ $user | quote }}, "-d", {{ $db | quote }}]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", {{ $user | quote }}, "-d", {{ $db | quote }}]
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.postgresql.storage.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgresql.storage.size | quote }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poseidon-postgresql
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-postgresql
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: poseidon-gateway
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}

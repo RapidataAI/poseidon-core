@@ -1,0 +1,342 @@
+---
+import { getImage } from 'astro:assets';
+import instruments from '../assets/instruments.webp';
+
+const engravings = [
+  'gate',
+  'beacon',
+  'ship',
+  'books',
+  'gears',
+  'lock',
+  'scroll',
+  'wheel',
+  'lamp',
+] as const;
+type Step = [symbol: (typeof engravings)[number], name: string, description: string];
+interface Props {
+  title: string;
+  steps: [Step, Step, Step];
+  paths?: [from: string, to: string, action: string][];
+  fork?: boolean;
+}
+
+const { title, steps, paths = [], fork = false } = Astro.props;
+const sheet = await getImage({ src: instruments, width: 1200, format: 'webp', quality: 82 });
+---
+
+<figure class="not-content" data-plate>
+  <figcaption>
+    <svg width="26" height="26" viewBox="0 0 32 32" fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx="16" cy="16" r="11" />
+      <path d="M16 0l3 13 13 3-13 3-3 13-3-13L0 16l13-3Z" fill="var(--sheet)" />
+      <path d="M16 0v16h16l-13-3zM0 16h16v16l-3-13z" fill="currentColor" />
+    </svg>
+    {title}
+  </figcaption>
+  <ol class:list={['route', { fork }]} style={{ '--art': 'url(' + sheet.src + ')' }}>
+    {steps.map(([icon, label, body], index) => {
+      const cell = engravings.indexOf(icon);
+      return (
+        <li>
+          <div class="drawing" aria-hidden="true">
+            <div
+              class="engraved"
+              data-symbol={icon}
+              style={{ backgroundPosition: (cell % 3) * 50 + '% ' + Math.floor(cell / 3) * 50 + '%' }}
+            ></div>
+            {!fork && index < steps.length - 1 && (
+              <span class="arrow" style={{ animationDelay: index * 0.55 + 's' }}></span>
+            )}
+          </div>
+          <div>
+            <strong>{label}</strong>
+            <span class="description">{body}</span>
+          </div>
+        </li>
+      );
+    })}
+  </ol>
+  {paths.length > 0 && (
+    <dl>
+      {paths.map(([from, to, action]) => (
+        <div>
+          <dt>
+            {from} <span>→</span> {to}
+          </dt>
+          <dd>{action}</dd>
+        </div>
+      ))}
+    </dl>
+  )}
+</figure>
+
+<style>
+  figure {
+    --sheet: var(--sl-color-gray-7);
+    --rule: var(--ps-hairline-strong);
+    background: var(--sheet);
+    border: 1px solid var(--rule);
+    color: var(--ps-text);
+    margin: 1.75rem 0;
+    padding: 1.15rem clamp(0.8rem, 2vw, 1.6rem) 0.6rem;
+    container-type: inline-size;
+  }
+  figcaption {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    font: 500 0.78rem/1.4 var(--sl-font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+  }
+  figcaption svg {
+    color: var(--ps-accent);
+    flex: none;
+  }
+  figcaption::after {
+    content: '';
+    flex: 1;
+    height: 9px;
+    background:
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 3rem),
+      repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 0.6rem) left center/100% 45%
+        no-repeat;
+    opacity: 0.38;
+  }
+  .route {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    margin: 1.5rem 0;
+    text-align: center;
+  }
+  .route li {
+    min-width: 0;
+    padding: 0 0.6rem;
+    position: relative;
+  }
+  .drawing {
+    position: relative;
+    margin: 0 auto 0.65rem;
+    width: min(17cqi, 7rem);
+    aspect-ratio: 1;
+  }
+  .engraved[data-symbol='gears'] {
+    clip-path: inset(5% 0 0);
+  }
+  .engraved {
+    width: 100%;
+    height: 100%;
+    background-image: var(--art);
+    background-size: 300% 300%;
+    mix-blend-mode: multiply;
+  }
+  :global([data-theme='dark']) .engraved {
+    filter: invert() sepia(0.65);
+    mix-blend-mode: screen;
+  }
+  strong {
+    display: block;
+    font: normal clamp(1.38rem, 4cqi, 1.87rem)/1.07 var(--display);
+    letter-spacing: -0.04em;
+  }
+  .description,
+  dd {
+    font: 400 0.94rem/1.45 var(--sl-font);
+    color: var(--ps-text-muted);
+    overflow-wrap: anywhere;
+  }
+  .description {
+    display: block;
+    margin: 0.5rem auto 0;
+    max-width: 31ch;
+    text-wrap: pretty;
+  }
+  .arrow {
+    position: absolute;
+    top: 50%;
+    left: 112%;
+    height: 1.5px;
+    width: calc(33.333cqi - 124%);
+    background: var(--ps-accent);
+    color: var(--ps-accent);
+  }
+  .arrow::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    border-block: 5px solid transparent;
+    border-left: 9px solid;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .arrow::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      transform: translateY(-50%);
+      border-radius: 50%;
+      background: currentColor;
+      animation: travel 0.65s ease-in-out both;
+      animation-delay: inherit;
+    }
+    @keyframes travel {
+      0% {
+        left: 0;
+        opacity: 0;
+      }
+      30%,
+      70% {
+        opacity: 1;
+      }
+      100% {
+        left: 95%;
+        opacity: 0;
+      }
+    }
+  }
+  .fork {
+    grid-template-columns: 1fr 1fr;
+    grid-auto-flow: row;
+  }
+  .fork li:first-child {
+    grid-column: span 2;
+    padding-bottom: 1.25rem;
+  }
+  .fork li:first-child::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    height: 1rem;
+    border-left: 1px solid var(--ps-accent);
+  }
+  .fork li + li {
+    padding-top: 1.25rem;
+  }
+  .fork li + li::before {
+    content: '';
+    position: absolute;
+    width: 50%;
+    height: 1rem;
+    top: 0;
+    border-top: 1px solid var(--ps-accent);
+  }
+  .fork li:nth-child(2)::before {
+    left: 50%;
+    border-left: 1px solid var(--ps-accent);
+  }
+  .fork li:nth-child(3)::before {
+    right: 50%;
+    border-right: 1px solid var(--ps-accent);
+  }
+  dl {
+    margin: 0;
+    border-top: 1px solid var(--rule);
+  }
+  dl > div {
+    display: grid;
+    align-items: baseline;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 1rem;
+    padding: 0.75rem 0;
+  }
+  dl > div + div {
+    border-top: 1px dashed var(--rule);
+  }
+  dt {
+    font: 550 0.88rem/1.4 var(--sl-font);
+  }
+  dt span {
+    color: var(--ps-accent);
+    padding: 0 0.12em;
+  }
+  dd {
+    margin: 0;
+  }
+  @container (max-width:33rem) {
+    .route:not(.fork) {
+      grid-auto-flow: row;
+      text-align: left;
+      gap: 1.6rem;
+    }
+    .route:not(.fork) li {
+      display: grid;
+      grid-template-columns: 23% 1fr;
+      align-items: center;
+      gap: 1rem;
+      padding: 0;
+    }
+    .route:not(.fork) .drawing {
+      width: 100%;
+      margin: 0;
+      position: static;
+    }
+    .route:not(.fork) .description {
+      margin: 0.25rem 0 0;
+      max-width: none;
+    }
+    .arrow {
+      top: calc(100% + 0.1rem);
+      left: 11.5%;
+      width: 1.4rem;
+      transform-origin: left center;
+      transform: rotate(90deg);
+    }
+    .fork {
+      display: block;
+      text-align: left;
+    }
+    .fork li {
+      display: grid;
+      grid-template-columns: 23% 1fr;
+      align-items: center;
+      gap: 1rem;
+      padding: 0;
+    }
+    .fork li:first-child {
+      padding-bottom: 0.8rem;
+    }
+    .fork li:first-child::after {
+      display: none;
+    }
+    .fork li + li {
+      margin-left: 11.5%;
+      padding: 0.8rem 0 0.8rem 1rem;
+    }
+    .fork li + li::before {
+      inset: 0 auto auto 0;
+      width: 0.8rem;
+      height: 50%;
+      border: 0;
+      border-left: 1px solid var(--ps-accent);
+      border-bottom: 1px solid var(--ps-accent);
+    }
+    .fork li:nth-child(2)::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 50%;
+      bottom: 0;
+      border-left: 1px solid var(--ps-accent);
+    }
+    .fork .drawing {
+      width: 100%;
+      margin: 0;
+    }
+    .fork .description {
+      margin: 0.25rem 0 0;
+      max-width: none;
+    }
+    dl > div {
+      grid-template-columns: 1fr;
+      gap: 0.25rem;
+    }
+  }
+</style>

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# OpenCode boot: PVC state via symlinks (never XDG_DATA_HOME, which moves mise shims) and a serve daemon on
+# OpenRouter and the deployment's endpoint, started in post once poseidon-init has written the MCP servers (serve reads them once).
+set -euo pipefail
+
+BIN="${POSEIDON_BIN:-/opt/poseidon/bin}"
+MOD="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+DATA_DIR="${DATA_DIR:-/data}"
+PORT="${POSEIDON_OPENCODE_PORT:-18790}"
+# Memory emptyDir (never PVC) with 077 umask for daemon Basic auth.
+PASSWORD_FILE="${POSEIDON_OPENCODE_PASSWORD_FILE:-/run/poseidon/opencode-password}"
+STATE_DIR="${DATA_DIR}/.opencode"
+
+boot_pre() {
+    local model providers
+    model="$("$MOD"/bin/poseidon-opencode-deliver.sh model-id "${OPENCODE_MODEL:-${POSEIDON_MODEL:-}}")"
+    if [[ "$model" == openrouter/* && -z "${OPENROUTER_API_KEY:-}" ]]; then
+        echo "ERROR: harness opencode requires OPENROUTER_API_KEY for $model (a personal key in Settings, or the deployment's shared one)" >&2
+        exit 1
+    fi
+    providers="$("$MOD"/bin/poseidon-opencode-deliver.sh provider-config)" || {
+        echo "ERROR: POSEIDON_OPENCODE_PROVIDERS is not the provider list the chart renders" >&2
+        exit 1
+    }
+    if [[ ! -s "$PASSWORD_FILE" ]]; then
+        ( umask 077 && od -An -tx1 -N24 /dev/urandom | tr -d ' \n' > "$PASSWORD_FILE" )
+    fi
+    mkdir -p "$STATE_DIR/data" "$STATE_DIR/config/plugins" "$HOME/.local/share" "$HOME/.config"
+    ln -sfn "$STATE_DIR/data" "$HOME/.local/share/opencode"
+    ln -sfn "$STATE_DIR/config" "$HOME/.config/opencode"
+    # Drop v1 plugin path: v2 still scans plugin/ and fails on v1 plugins.
+    rm -f "$STATE_DIR/config/plugin/poseidon.js"
+    cp "$MOD"/lib/poseidon-opencode-plugin.js "$STATE_DIR/config/plugins/poseidon.js"
+    # enabled_providers stays an allowlist (OpenRouter + the endpoint) so the mounted Claude title key never activates Anthropic.
+    local permission='{}'
+    if [[ "${POSEIDON_AGENT_MODE:-build}" != "plan" ]]; then
+        permission='{"permission": {"*": "allow"}}'
+    fi
+    jq -n --arg model "$model" --argjson permission "$permission" --argjson providers "$providers" \
+        '{"$schema": "https://opencode.ai/config.json", autoupdate: false, share: "disabled", model: $model}
+          + $providers + $permission' \
+        > "$STATE_DIR/config/opencode.json"
+    printf 'POSEIDON_OPENCODE_PORT=%q\nPOSEIDON_WRAPPER=%q\n' "$PORT" "poseidon-cli-opencode.sh" >>"$POSEIDON_HARNESS_ENV"
+}
+
+start_serve() {
+    # sed -u prevents block-buffering off-TTY so startup failures reach kubectl logs.
+    ( cd "$DATA_DIR" && nohup sh -c \
+        ". ${BIN}/poseidon-env.sh; OPENCODE_PASSWORD=\"\$(cat '${PASSWORD_FILE}')\" opencode serve --port '${PORT}' 2>&1 | tee -a '${DATA_DIR}/opencode-serve.log' | sed -u 's/^/[opencode-serve] /'" & )
+}
+
+# Gate on /api/session, not /api/health (health answers before sessions are serviceable).
+serve_ready() {
+    curl -fsS -m 2 -u "opencode:$(cat "$PASSWORD_FILE")" "http://127.0.0.1:${PORT}/api/session" >/dev/null 2>&1
+}
+
+boot_post() {
+    local style_md="$STATE_DIR/config/output-style.md" cfg="$STATE_DIR/config/opencode.json"
+    if "$BIN"/poseidon-output-style.sh --body > "$style_md"; then
+        jq --arg f "$style_md" '.instructions = ((.instructions // []) + [$f] | unique)' "$cfg" > "$cfg.tmp" \
+            && mv "$cfg.tmp" "$cfg" || echo "WARN: output style not added to opencode.json" >&2
+    else
+        rm -f "$style_md"
+    fi
+    echo "INFO: opencode harness — starting serve daemon on 127.0.0.1:${PORT}"
+    start_serve
+    for _ in $(seq 1 60); do
+        serve_ready && break
+        sleep 1
+    done
+    if ! serve_ready; then
+        echo "WARN: opencode serve not ready yet; deliveries defer until it's up (see ${DATA_DIR}/opencode-serve.log)" >&2
+    fi
+    (
+        # Plain `if`, never `&& continue`: this subshell inherits set -e.
+        while true; do
+            sleep 30
+            if ! serve_ready; then
+                start_serve || true
+            fi
+        done
+    ) &
+}
+
+case "${1:-}" in
+    pre) boot_pre ;;
+    post) boot_post ;;
+    *) echo "boot: stage ${1:-} is unsupported" >&2; exit 64 ;;
+esac

@@ -1,0 +1,24 @@
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRoleBinding
+metadata: {name: data-ops}
+spec:
+  roleRef: data-ops
+  subjects: [{kind: Group, name: data-ops}, {kind: User, name: karl@example.com}]
+---
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRoleBinding
+metadata: {name: ghost}
+spec:
+  roleRef: typo
+  subjects: [{kind: Group, name: ops}]
+---
+apiVersion: poseidon.codes/v1alpha1
+kind: PoseidonRoleBinding
+metadata: {name: shouty}
+spec:
+  roleRef: admin
+  subjects: [{kind: User, name: Karl@Example.com}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: ignored}

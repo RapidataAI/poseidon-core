@@ -1,0 +1,118 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "ignorePaths": [],
+  "enabledManagers": ["custom.regex", "dockerfile", "gomod", "npm"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/helm/poseidon/values\\.yaml$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+image:\\s*\\S+:(?<currentValue>[^\"\\s]+)"
+      ]
+    },
+    {
+      "description": "Tool pins in Dockerfiles: an ARG/ENV/RUN assignment on the line below a `# renovate:` comment, kept beside the install that uses it so a bump invalidates only the layers below.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)Dockerfile$/"
+      ],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(?:\\s+versioning=(?<versioning>\\S+))?(?:\\s+extractVersion=(?<extractVersion>\\S+))?\\s*\\n\\s*(?:ARG|ENV|RUN)\\s+[A-Za-z0-9_]+=\"?(?<currentValue>[^\"\\s\\\\]+)\"?"
+      ]
+    },
+    {
+      "description": "Tool pins in the Makefile: a `# renovate:` comment above a `NAME ?= <version>` assignment.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)Makefile$/"
+      ],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\n\\s*[A-Z_]+\\s*\\?=\\s*(?<currentValue>\\S+)"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "A nested Go module that requires core through a replace builds with the root go.mod's versions, so its indirect pins move with the root's.",
+      "matchManagers": ["gomod"],
+      "matchFileNames": ["*/**/go.mod"],
+      "matchDepTypes": ["indirect"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "enabled": true
+    },
+    {
+      "description": "A major is a change to read, never a number to merge.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "description": "Minor and patch updates merge on green CI: `ci.yml` runs the Go tests, the dashboard build and the vessel image bake that fetches every Dockerfile and regex tool pin.",
+      "matchManagers": ["gomod", "npm", "dockerfile", "custom.regex"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "Rebase on a conflict, not for being behind main, so automerge doesn't restart CI on every green PR each run.",
+      "matchPackageNames": ["*"],
+      "rebaseWhen": "conflicted"
+    },
+    {
+      "description": "Agent harness pins: CI proves only that the binary installs, so the PR names the delivery path a release can move (docs/design/harness-boundary.md).",
+      "matchPackageNames": ["@anthropic-ai/claude-code", "sst/opencode"],
+      "addLabels": ["harness"],
+      "prBodyNotes": [
+        "**Harness pin.** CI proves the binary installs, not the delivery path this release can move:",
+        "- `@anthropic-ai/claude-code`: hook contract and settings sources consumed by `gateway/modules/claude/image/` and the `poseidon-*-hook.sh` scripts.",
+        "- `sst/opencode`: the serve API, plugin events and config keys consumed by `gateway/modules/openrouter/image/` (docs/design/opencode-harness.md)."
+      ]
+    },
+    {
+      "description": "The Go module tree, non-major, as one weekly PR; the Kubernetes rule below takes its own packages out.",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "go dependencies (non-major)",
+      "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "The Kubernetes client set and controller-runtime move together in their own PR, so this rule must follow the general Go one: controller-runtime pins a k8s.io minor, and the Makefile derives the envtest versions from them.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["k8s.io/**", "sigs.k8s.io/controller-runtime"],
+      "groupName": "kubernetes libraries",
+      "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "Hold k8s.io below the minor controller-runtime builds against (v0.25 uses structured-merge-diff/v6, k8s.io v0.38 needs v7); lift it in the PR that bumps controller-runtime.",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["k8s.io/**"],
+      "allowedVersions": "<0.38.0"
+    },
+    {
+      "description": "react, react-dom and their types move together in their own PR.",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["react", "react-dom", "@types/react", "@types/react-dom"],
+      "groupName": "react",
+      "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "The dashboard's npm tree, non-major, as one weekly PR.",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dashboard dependencies (non-major)",
+      "schedule": ["before 6am on monday"]
+    },
+    {
+      "description": "TypeScript stays below 7 until typescript-eslint declares a TS 7 peer range; TS 7 ships no JS compiler API for its parser.",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<7"
+    }
+  ],
+  "automerge": false,
+  "platformAutomerge": false,
+  "postUpdateOptions": ["gomodTidy"],
+  "prConcurrentLimit": 6,
+  "prHourlyLimit": 2
+}

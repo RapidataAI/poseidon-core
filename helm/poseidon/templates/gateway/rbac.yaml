@@ -1,0 +1,259 @@
+{{- if include "poseidon.moduleOn" (dict "root" . "id" "write-runs") }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: poseidon-gateway
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+rules:
+  # The runner surface's auth: a TokenReview of the runner's projected ServiceAccount token.
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: poseidon-gateway
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: poseidon-gateway
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-gateway
+    namespace: {{ include "poseidon.namespace" . }}
+{{- end }}
+{{- range $nsIndex, $ns := include "poseidon.sessionNamespaces" . | fromJsonArray }}
+---
+{{- with $ }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-gateway-sessions
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+rules:
+  - apiGroups: ["poseidon.codes"]
+    resources: ["vessels"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["poseidon.codes"]
+    resources: ["vessels/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "persistentvolumeclaims"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+  {{- if .Values.ingress.enabled }}
+  # A TCP exposure's route is its port reservation (gateway/internal/agentapi/expose_tcp.go).
+  # Kept while ingress.envoy.tcp is off: a replica still running during that rollout must be able to close its routes.
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["tcproutes"]
+    verbs: ["list", "create", "patch", "delete"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-gateway-sessions
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-gateway-sessions
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-gateway
+    namespace: {{ include "poseidon.namespace" . }}
+{{- end }}
+{{- end }}
+{{- $gwNs := include "poseidon.namespace" . }}
+{{- if not (has $gwNs (include "poseidon.sessionNamespaces" . | fromJsonArray)) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-gateway-configmaps
+  namespace: {{ $gwNs }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-gateway-configmaps
+  namespace: {{ $gwNs }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-gateway-configmaps
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-gateway
+    namespace: {{ $gwNs }}
+{{- end }}
+{{- /*
+One Role per namespace in poseidon.credentialNamespaces: the gateway's own
+Secrets (MCP grants) stay in its namespace, while the
+per-user credential Secrets session pods mount
+live in each namespace sessions run in.
+*/}}
+{{- range $nsIndex, $ns := include "poseidon.credentialNamespaces" . | fromJsonArray }}
+---
+{{- with $ }}
+# Per-user credential secrets live in the gateway's namespace. The
+# gateway creates/updates one Secret per authenticated dashboard user, so it
+# needs Secret write access — but only within its own namespace, via a Role
+# rather than expanding the ClusterRole above.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-gateway-user-secrets
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-gateway-user-secrets
+  namespace: {{ $ns }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-gateway-user-secrets
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-gateway
+    namespace: {{ include "poseidon.namespace" . }}
+{{- end }}
+{{- end }}
+{{- if include "poseidon.moduleOn" (dict "root" . "id" "write-runs") }}
+{{- $podMode := eq .Values.vessel.runner.mode "pod" }}
+{{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
+---
+# The write-runs module creates each approved run's pod in pod mode and cleans up finished ones.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-gateway-run-pods
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: gateway
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: {{ if $podMode }}["create", "list", "delete"]{{ else }}["list", "delete"]{{ end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-gateway-run-pods
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-gateway-run-pods
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-gateway
+    namespace: {{ include "poseidon.namespace" $ }}
+{{- end }}
+{{- end }}
+---
+# The holder of this Lease is the one replica that runs the background workers.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-gateway-leader
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-gateway-leader
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-gateway-leader
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-gateway
+    namespace: {{ include "poseidon.namespace" . }}
+---
+# Roles and bindings live in the gateway's namespace; every replica watches them into its policy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-gateway-access
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+rules:
+  - apiGroups: ["poseidon.codes"]
+    resources: ["poseidonroles", "poseidonrolebindings"]
+    verbs: ["get", "list", "watch"]
+  # The leader writes each one's Ready condition.
+  - apiGroups: ["poseidon.codes"]
+    resources: ["poseidonroles/status", "poseidonrolebindings/status"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-gateway-access
+  namespace: {{ include "poseidon.namespace" . }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-gateway-access
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-gateway
+    namespace: {{ include "poseidon.namespace" . }}

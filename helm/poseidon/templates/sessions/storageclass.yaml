@@ -1,0 +1,21 @@
+{{- if .Values.vessel.storage.createStorageClass }}
+{{- $provisioner := .Values.vessel.storage.provisioner | default (ternary "pd.csi.storage.gke.io" "" (not (empty (include "poseidon.gkeIngress" .)))) }}
+# The session-disk StorageClass (see vessel.storage in values.yaml). Cluster-
+# scoped, like the balloon PriorityClass; named by vessel.storage.storageClass so
+# the operator's POSEIDON_SESSION_STORAGE_CLASS and this object cannot drift.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ required "vessel.storage.storageClass must name the class when createStorageClass is true" .Values.vessel.storage.storageClass }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: session-storage
+provisioner: {{ required "vessel.storage.provisioner is required when createStorageClass is true under ingress.provider generic" $provisioner }}
+{{- with .Values.vessel.storage.diskType }}
+parameters:
+  type: {{ . | quote }}
+{{- end }}
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+{{- end }}

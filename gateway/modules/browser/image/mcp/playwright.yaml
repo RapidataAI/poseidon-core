@@ -1,0 +1,6 @@
+# Browser automation; browser-mcp records clips and serves them. Chromium's libraries and fonts ship beside it.
+command: ${MODULE}/libexec/browser-mcp
+env:
+  LD_LIBRARY_PATH: "${MODULE}/lib"
+  FONTCONFIG_FILE: "${MODULE}/share/fontconfig/fonts.conf"
+  PLAYWRIGHT_BROWSERS_PATH: "${MODULE}/ms-playwright"

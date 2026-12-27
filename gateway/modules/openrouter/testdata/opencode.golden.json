@@ -1,0 +1,83 @@
+{
+  "capabilities": {
+    "ask": "fallback",
+    "configure": "native",
+    "confirm": "native",
+    "deliver": "native",
+    "observe": "fallback",
+    "readiness": "native",
+    "resume": "native",
+    "transcript": "fallback"
+  },
+  "confirm": "test -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-1\"",
+  "deliver": {
+    "base": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/3fd0b3ac-9a1e-4c11-8b1a-000000000000\" ]; then exit 0; fi\n(\nset -e\nposeidon-opencode-deliver.sh deliver '/data/workspace' '3fd0b3ac-9a1e-4c11-8b1a-000000000000' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/3fd0b3ac-9a1e-4c11-8b1a-000000000000\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/3fd0b3ac-9a1e-4c11-8b1a-000000000000\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "base-effort": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-9\" ]; then exit 0; fi\n(\nset -e\nmkdir -p '/data/workspace'\nprintf '%s' 'high' \u003e '/data/workspace'/.poseidon-effort\nposeidon_relaunch=\nposeidon_active_effort=\"$(cat '/data/workspace'/.poseidon-effort-active 2\u003e/dev/null || true)\"\nif [ -f '/data/workspace'/.poseidon-effort-active ] \u0026\u0026 [ 'high' != \"$poseidon_active_effort\" ]; then poseidon_relaunch=1; fi\nif [ -n \"$poseidon_relaunch\" ]; then tmux respawn-pane -k -t =agent: -c '/data/workspace' 'poseidon-cli-opencode.sh'; fi\nposeidon-opencode-deliver.sh deliver '/data/workspace' 'id-9' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-9\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-9\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "base-final": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-7\" ]; then exit 0; fi\n(\nset -e\nmkdir -p '/data/workspace'\nprintf '%s' 'm'\\''q' \u003e '/data/workspace'/.poseidon-model\nposeidon_relaunch=\nposeidon_want=\"$(cat '/data/workspace'/.poseidon-model 2\u003e/dev/null || printf '%s' \"${OPENCODE_MODEL:-${POSEIDON_MODEL:-}}\")\"\nposeidon_active=\"$(cat '/data/workspace'/.poseidon-model-active 2\u003e/dev/null || true)\"\nif [ -f '/data/workspace'/.poseidon-model-active ] \u0026\u0026 [ \"$poseidon_want\" != \"$poseidon_active\" ]; then poseidon_relaunch=1; fi\nif [ -n \"$poseidon_relaunch\" ]; then tmux respawn-pane -k -t =agent: -c '/data/workspace' 'poseidon-cli-opencode.sh'; fi\nposeidon-opencode-deliver.sh deliver '/data/workspace' 'id-7' 'final'\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-7\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-7\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "base-setup": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-10\" ]; then exit 0; fi\n(\nset -e\necho setup \u003e\u00262\nposeidon-opencode-deliver.sh deliver '/data/workspace' 'id-10' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-10\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-10\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "effort": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-4\" ]; then exit 0; fi\n(\nset -e\nmkdir -p '/data/sessions/chat-xyz'\nprintf '%s' 'max' \u003e '/data/sessions/chat-xyz'/.poseidon-effort\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon_relaunch=\nposeidon_active_effort=\"$(cat '/data/sessions/chat-xyz'/.poseidon-effort-active 2\u003e/dev/null || true)\"\nif [ -f '/data/sessions/chat-xyz'/.poseidon-effort-active ] \u0026\u0026 [ 'max' != \"$poseidon_active_effort\" ]; then poseidon_relaunch=1; fi\nif [ -n \"$poseidon_relaunch\" ]; then tmux respawn-pane -k -t =chat-xyz: -c '/data/sessions/chat-xyz' 'POSEIDON_SESSION_KEY='\\''chat-xyz'\\'' poseidon-cli-opencode.sh '\\''/data/sessions/chat-xyz'\\'''; fi\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-4' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-4\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-4\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "fork-rewind": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-5\" ]; then exit 0; fi\n(\nset -e\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-5' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-5\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-5\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "model": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-2\" ]; then exit 0; fi\n(\nset -e\nmkdir -p '/data/sessions/chat-xyz'\nprintf '%s' 'some-model' \u003e '/data/sessions/chat-xyz'/.poseidon-model\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon_relaunch=\nposeidon_want=\"$(cat '/data/sessions/chat-xyz'/.poseidon-model 2\u003e/dev/null || printf '%s' \"${OPENCODE_MODEL:-${POSEIDON_MODEL:-}}\")\"\nposeidon_active=\"$(cat '/data/sessions/chat-xyz'/.poseidon-model-active 2\u003e/dev/null || true)\"\nif [ -f '/data/sessions/chat-xyz'/.poseidon-model-active ] \u0026\u0026 [ \"$poseidon_want\" != \"$poseidon_active\" ]; then poseidon_relaunch=1; fi\nif [ -n \"$poseidon_relaunch\" ]; then tmux respawn-pane -k -t =chat-xyz: -c '/data/sessions/chat-xyz' 'POSEIDON_SESSION_KEY='\\''chat-xyz'\\'' poseidon-cli-opencode.sh '\\''/data/sessions/chat-xyz'\\'''; fi\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-2' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-2\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-2\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "model-reset": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-3\" ]; then exit 0; fi\n(\nset -e\nmkdir -p '/data/sessions/chat-xyz'\nrm -f '/data/sessions/chat-xyz'/.poseidon-model\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon_relaunch=\nposeidon_want=\"$(cat '/data/sessions/chat-xyz'/.poseidon-model 2\u003e/dev/null || printf '%s' \"${OPENCODE_MODEL:-${POSEIDON_MODEL:-}}\")\"\nposeidon_active=\"$(cat '/data/sessions/chat-xyz'/.poseidon-model-active 2\u003e/dev/null || true)\"\nif [ -f '/data/sessions/chat-xyz'/.poseidon-model-active ] \u0026\u0026 [ \"$poseidon_want\" != \"$poseidon_active\" ]; then poseidon_relaunch=1; fi\nif [ -n \"$poseidon_relaunch\" ]; then tmux respawn-pane -k -t =chat-xyz: -c '/data/sessions/chat-xyz' 'POSEIDON_SESSION_KEY='\\''chat-xyz'\\'' poseidon-cli-opencode.sh '\\''/data/sessions/chat-xyz'\\'''; fi\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-3' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-3\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-3\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "named": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-1\" ]; then exit 0; fi\n(\nset -e\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-1' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-1\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-1\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "named-final": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-8\" ]; then exit 0; fi\n(\nset -e\nmkdir -p '/data/sessions/chat-xyz'\nprintf '%s' 'low' \u003e '/data/sessions/chat-xyz'/.poseidon-effort\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon_relaunch=\nposeidon_active_effort=\"$(cat '/data/sessions/chat-xyz'/.poseidon-effort-active 2\u003e/dev/null || true)\"\nif [ -f '/data/sessions/chat-xyz'/.poseidon-effort-active ] \u0026\u0026 [ 'low' != \"$poseidon_active_effort\" ]; then poseidon_relaunch=1; fi\nif [ -n \"$poseidon_relaunch\" ]; then tmux respawn-pane -k -t =chat-xyz: -c '/data/sessions/chat-xyz' 'POSEIDON_SESSION_KEY='\\''chat-xyz'\\'' poseidon-cli-opencode.sh '\\''/data/sessions/chat-xyz'\\'''; fi\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-8' 'final'\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-8\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-8\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "named-models": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-11\" ]; then exit 0; fi\n(\nset -e\nmkdir -p '/data/sessions/chat-xyz'\nprintf '%s' 'other' \u003e '/data/sessions/chat-xyz'/.poseidon-model\nmkdir -p '/data/sessions/chat-xyz'\nprintf '%s' 'low' \u003e '/data/sessions/chat-xyz'/.poseidon-effort\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon_relaunch=\nposeidon_want=\"$(cat '/data/sessions/chat-xyz'/.poseidon-model 2\u003e/dev/null || printf '%s' \"${OPENCODE_MODEL:-${POSEIDON_MODEL:-}}\")\"\nposeidon_active=\"$(cat '/data/sessions/chat-xyz'/.poseidon-model-active 2\u003e/dev/null || true)\"\nif [ -f '/data/sessions/chat-xyz'/.poseidon-model-active ] \u0026\u0026 [ \"$poseidon_want\" != \"$poseidon_active\" ]; then poseidon_relaunch=1; fi\nposeidon_active_effort=\"$(cat '/data/sessions/chat-xyz'/.poseidon-effort-active 2\u003e/dev/null || true)\"\nif [ -f '/data/sessions/chat-xyz'/.poseidon-effort-active ] \u0026\u0026 [ 'low' != \"$poseidon_active_effort\" ]; then poseidon_relaunch=1; fi\nif [ -n \"$poseidon_relaunch\" ]; then tmux respawn-pane -k -t =chat-xyz: -c '/data/sessions/chat-xyz' 'POSEIDON_SESSION_KEY='\\''chat-xyz'\\'' poseidon-cli-opencode.sh '\\''/data/sessions/chat-xyz'\\'''; fi\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-11' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-11\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-11\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "no-id": "set -e\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' '' ''\n",
+    "setup": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-6\" ]; then exit 0; fi\n(\nset -e\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat-xyz' poseidon-ensure-session.sh chat-xyz\necho setup \u003e\u00262\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-xyz' 'id-6' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-6\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-6\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+    "unclean-id": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/idwithspace-4904128699f2\" ]; then exit 0; fi\n(\nset -e\nPOSEIDON_WRAPPER=poseidon-cli-opencode.sh POSEIDON_SESSION_KEY='chat.1:2' poseidon-ensure-session.sh chat-1-2\nposeidon-opencode-deliver.sh deliver '/data/sessions/chat-1-2' 'id/with space' ''\n\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/idwithspace-4904128699f2\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/idwithspace-4904128699f2\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi"
+  },
+  "deliveryMode": "protocol",
+  "guard": "if [ -f \"${DATA_DIR:-/data}/.poseidon/delivered/id-1\" ]; then exit 0; fi\n(\ntrue\n)\nposeidon_rc=$?\nif [ \"$poseidon_rc\" -ne 0 ]; then exit \"$poseidon_rc\"; fi\nif ! { mkdir -p \"$(dirname \"${DATA_DIR:-/data}/.poseidon/delivered/id-1\")\" \u0026\u0026 touch \"${DATA_DIR:-/data}/.poseidon/delivered/id-1\"; }; then\n  echo 'poseidon: action confirmed but its receipt could not be written (disk full?)' \u003e\u00262\n  exit 9\nfi",
+  "name": "opencode",
+  "perSession": {
+    "": {
+      "approve": "tmux send-keys -t =agent: Enter 2\u003e/dev/null || true",
+      "compact": "tmux send-keys -t =agent: -l '/compact' 2\u003e/dev/null; sleep 0.4; tmux send-keys -t =agent: Enter 2\u003e/dev/null || true",
+      "interrupt": "tmux send-keys -t =agent: Escape 2\u003e/dev/null || true",
+      "kill": "tmux kill-session -t =agent 2\u003e/dev/null || true",
+      "select0": "sleep 0.4; tmux send-keys -t =agent: Enter 2\u003e/dev/null || true",
+      "select2": "tmux send-keys -t =agent: Down 2\u003e/dev/null; sleep 0.2; tmux send-keys -t =agent: Down 2\u003e/dev/null; sleep 0.2; sleep 0.4; tmux send-keys -t =agent: Enter 2\u003e/dev/null || true"
+    },
+    "chat-xyz": {
+      "approve": "tmux send-keys -t =chat-xyz: Enter 2\u003e/dev/null || true",
+      "compact": "tmux send-keys -t =chat-xyz: -l '/compact' 2\u003e/dev/null; sleep 0.4; tmux send-keys -t =chat-xyz: Enter 2\u003e/dev/null || true",
+      "interrupt": "tmux send-keys -t =chat-xyz: Escape 2\u003e/dev/null || true",
+      "kill": "tmux kill-session -t =chat-xyz 2\u003e/dev/null || true",
+      "select0": "sleep 0.4; tmux send-keys -t =chat-xyz: Enter 2\u003e/dev/null || true",
+      "select2": "tmux send-keys -t =chat-xyz: Down 2\u003e/dev/null; sleep 0.2; tmux send-keys -t =chat-xyz: Down 2\u003e/dev/null; sleep 0.2; sleep 0.4; tmux send-keys -t =chat-xyz: Enter 2\u003e/dev/null || true"
+    }
+  },
+  "podEnv": [
+    {
+      "Name": "POSEIDON_OPENCODE_PORT",
+      "Value": "18790"
+    }
+  ],
+  "ready": "tmux has-session -t =agent \u0026\u0026 curl -fsS -m 2 -u \"opencode:$(cat \"${POSEIDON_OPENCODE_PASSWORD_FILE:-/run/poseidon/opencode-password}\" 2\u003e/dev/null)\" \"http://127.0.0.1:${POSEIDON_OPENCODE_PORT:-18790}/api/session\" \u003e/dev/null",
+  "sessions": {
+    "": {
+      "Key": "",
+      "Name": "agent",
+      "Workdir": "/data/workspace",
+      "Base": true
+    },
+    "agent": {
+      "Key": "agent",
+      "Name": "agent",
+      "Workdir": "/data/workspace",
+      "Base": true
+    },
+    "chat-xyz": {
+      "Key": "chat-xyz",
+      "Name": "chat-xyz",
+      "Workdir": "/data/sessions/chat-xyz",
+      "Base": false
+    },
+    "chat.1:2": {
+      "Key": "chat.1:2",
+      "Name": "chat-1-2",
+      "Workdir": "/data/sessions/chat-1-2",
+      "Base": false
+    }
+  }
+}

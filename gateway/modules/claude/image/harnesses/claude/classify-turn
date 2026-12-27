@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# classify-turn: the Stop hook payload on stdin → how the turn ended, as compact {"reason","detail"} JSON
+# read off the transcript's tail. The live transcript's last line can be torn, so unparsable records drop.
+set -uo pipefail
+
+transcript="$(jq -r '.transcript_path // ""' 2>/dev/null)"
+[[ -n "$transcript" && -r "$transcript" ]] || exit 1
+# Unknown endings fall through to "completed": over-reporting failures would make the signal useless.
+tail -n 40 "$transcript" 2>/dev/null | jq -Rsc '
+  def blocktext:
+    if type == "string" then .
+    elif type == "array" then (map(select(type == "object" and .type == "text") | .text // "") | join("\n"))
+    else "" end;
+  def msgtext: (.message.content? // "") | blocktext;
+
+  [ split("\n")[]
+    | select(length > 0)
+    | (try fromjson catch empty)
+    | select(type == "object" and (.type == "assistant" or .type == "user")) ] as $turns
+  | ($turns | last) as $last
+  | if $last == null then {reason: "completed", detail: ""}
+    elif ($last.type == "assistant"
+          and (($last.isApiErrorMessage == true) or (($last | msgtext) | startswith("API Error"))))
+      then {reason: "error", detail: (($last | msgtext)[0:400])}
+    elif ($turns[-5:] | map(select(.type == "user") | msgtext) | join("\n")
+          | contains("[Request interrupted by user"))
+      then {reason: "interrupted", detail: ""}
+    else {reason: "completed", detail: ""}
+    end
+' 2>/dev/null

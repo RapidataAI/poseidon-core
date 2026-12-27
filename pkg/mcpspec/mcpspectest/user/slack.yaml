@@ -1,0 +1,10 @@
+# Slack has no dynamic registration: the org's Slack app (modules.mcp.oauthClients) is the client.
+url: https://mcp.slack.com/mcp
+auth: oauth
+title: Slack
+oauth:
+  authorizeURL: https://slack.com/oauth/v2_user/authorize
+  tokenURL: https://slack.com/api/oauth.v2.user.access
+  scopes: search:read.public,search:read.private,search:read.im,search:read.mpim,search:read.files,search:read.users,channels:history,channels:read,groups:history,groups:read,im:history,im:read,mpim:history,mpim:read,users:read,users:read.email,files:read,canvases:read
+tools:
+  allow: [search_, read_, list_, get_, slack_search_, slack_read_, slack_list_, slack_get_]

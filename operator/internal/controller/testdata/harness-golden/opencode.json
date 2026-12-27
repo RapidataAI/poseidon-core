@@ -1,0 +1,66 @@
+{
+  "env": [
+    {
+      "name": "DATA_DIR",
+      "value": "/data"
+    },
+    {
+      "name": "POSEIDON_MODE",
+      "value": "cli"
+    },
+    {
+      "name": "POSEIDON_AGENT_MODE",
+      "value": "build"
+    },
+    {
+      "name": "POSEIDON_OWNER_ID",
+      "value": "00000000-0000-4000-a000-00000000ada0"
+    },
+    {
+      "name": "POSEIDON_USER_EMAIL",
+      "value": "ada@example.com"
+    },
+    {
+      "name": "POSEIDON_DASHBOARD_QUESTIONS",
+      "value": "1"
+    },
+    {
+      "name": "POSEIDON_AGENT_OTLP_ENDPOINT",
+      "value": "http://agent-collector:4318"
+    },
+    {
+      "name": "POSEIDON_AGENT_OTEL_RESOURCE_ATTRIBUTES",
+      "value": "poseidon.harness=opencode,poseidon.vessel=ves-goldenopencode,poseidon.owner=ada@example.com,poseidon.parent="
+    },
+    {
+      "name": "POSEIDON_HARNESS",
+      "value": "opencode"
+    },
+    {
+      "name": "POSEIDON_OPENCODE_PORT",
+      "value": "18790"
+    },
+    {
+      "name": "DOCKER_HOST",
+      "value": "tcp://127.0.0.1:2375"
+    },
+    {
+      "name": "POSEIDON_BIN",
+      "value": "/opt/poseidon/bin"
+    },
+    {
+      "name": "POSEIDON_MODULES"
+    }
+  ],
+  "spec": {
+    "harness": "opencode",
+    "agentMode": "build",
+    "image": "org-image:1",
+    "timeoutMinutes": 30,
+    "storage": {
+      "size": "4Gi"
+    },
+    "ownerID": "00000000-0000-4000-a000-00000000ada0",
+    "ownerEmail": "ada@example.com"
+  }
+}

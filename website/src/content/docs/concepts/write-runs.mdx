@@ -1,0 +1,150 @@
+---
+title: Approval-Gated Write Runs
+description: How Poseidon lets agents execute one-off operational scripts with credentials the agent container never holds, pinned to human-approved bytes.
+sources:
+  - docs/design/write-access.md
+  - docs/design/write-runs-providers.md
+  - gateway/modules/write-runs/module.go
+  - packs/modules/write-runs/skills/request-write-run/SKILL.md
+  - pkg/writerunsapi/runs.go
+  - pkg/moduleapi/moduleapi.go
+  - pkg/accessaudit/audit.go
+  - gateway/modules/write-runs/runs/decide.go
+  - gateway/modules/write-runs/runs/service.go
+  - gateway/modules/write-runs/migrations/000008_baseline.up.sql
+  - gateway/server/server.go
+  - gateway/modules/all/all.go
+---
+
+import FlowPlate from '../../../components/FlowPlate.astro';
+import { Aside } from '@astrojs/starlight/components';
+
+By default, a vessel can diagnose almost anything read-only, and its only write path is git. That is right for code—anything that can be a pull request should be a pull request.
+
+What does not fit a PR are one-shot operational tasks: replaying a dead-letter queue, restarting a wedged rollout, backfilling rows after an incident, or repairing corrupted documents. Without a structured mechanism, the agent writes a script, the engineer copies it to their laptop, and runs it manually with full admin credentials and no audit log.
+
+The **`write-runs` module** (`modules.write-runs.enabled: true`) replaces that ad-hoc copy-paste with an auditable, hash-pinned approval loop.
+
+## The security premise
+
+Inside the agent container, harnesses run with tool-permission checks bypassed so sessions can build and test autonomously. **Any credential handed to the agent container is ambient and permanent for the life of the pod.**
+
+Write runs enforce authority outside the agent shell by separating **who proposes** from **who executes**:
+
+<FlowPlate
+  title="The approval boundary"
+  steps={[
+    ['scroll', 'Agent', 'Proposes a script, capabilities and dry-run evidence with a per-vessel token. It has read-only credentials.'],
+    ['gate', 'Gateway', 'Waits for human approval. Holds write secrets and records every run in PostgreSQL and in audit log lines.'],
+    ['lock', 'Runner', 'A sidecar or standalone pod claims the approved run with a projected service account token.'],
+  ]}
+  paths={[
+    ['Engineer', 'Gateway', 'Before the claim, an engineer signs in with OIDC, reviews the exact bytes and approves a hash-pinned grant.'],
+    ['Runner', 'Gateway', 'The runner executes those bytes at most once and streams logs and the exit code back.'],
+  ]}
+/>
+
+Three mechanisms carry the guarantee:
+
+1. **Separate tokens:** The agent's bearer token can propose a run, start an approved one, withdraw an unexecuted proposal, and read status—it **never** reaches runner claim endpoints or sees write credentials. The runner authenticates with a short-lived (10-minute), pod-bound Kubernetes projected ServiceAccount token (`audience: poseidon-runner`) verified by the gateway via `TokenReview`.
+2. **Server-side authority:** Approval state, execution budgets and the run record live in PostgreSQL on the gateway. Only a signed-in person can approve, and the gateway never rewrites an approved script or an event row (see [audit trail](#audit-trail)).
+3. **Content-addressed approval:** A grant binds to `sha256(script || args || canonical accessGrants)`. Before execution, the runner copies the script to its own non-agent-writable tmpfs, recomputes the hash, and refuses to run on any mismatch. Editing a single character requires a brand-new proposal and approval.
+
+## Run lifecycle
+
+<FlowPlate
+  title="Write-run states"
+  steps={[
+    ['scroll', 'proposed', 'An agent submits a script.'],
+    ['lock', 'approved', 'A person approves it or selects “Approve & run”.'],
+    ['gears', 'running', 'One runner claims the run atomically.'],
+  ]}
+  paths={[
+    ['proposed', 'rejected', 'The reviewer declines and gives a reason.'],
+    ['proposed', 'withdrawn', 'The agent withdraws the proposal.'],
+    ['approved', 'expired', 'The grant times out or its budget is spent.'],
+    ['running', 'succeeded', 'The script exits with code 0.'],
+    ['running', 'failed', 'The script exits with a non-zero code or its heartbeat stalls.'],
+  ]}
+/>
+
+- **Hard reviewability caps:** Proposals are capped at **200 lines / 16 KiB**, at most 8 capabilities, and require an intent/blast-radius summary and dry-run evidence so reviewers are not asked to rubber-stamp giant scripts.
+- **Reviewer lint warnings:** The review card flags dangerous patterns such as `curl | bash`, shell `eval` in command position, or `source`/`.` of a mutable workspace path.
+- **Default grant ceiling:** 1 run / 30 minutes by default; an approver can widen up to 5 runs / 8 hours (clamped server-side).
+- **Silence timeout & heartbeats:** `timeoutSeconds` (default 15 min, cap 60 min) bounds **silence**, not total runtime, up to an 8-hour maximum ceiling. Heartbeats every minute prevent the operator from sleeping a vessel while a long backfill runs.
+- **Who may approve:** The run's author (the session owner) or an admin, and only if their role holds the approve capability (`member` or above; `viewer` cannot). Other members cannot approve someone else's run. **The owner may approve their own proposal**—they are the person who would otherwise run the script locally with full authority. An admin who approves acts for the author: the run still uses the author's credentials, and if the admin is demoted before the run starts, the grant lapses. To require a second person, add a [four-eyes gate](#four-eyes-approval).
+
+## Four-eyes approval
+
+There is no setting that requires a second person. What exists is the `writerunsapi.Runs.Gate` hook: a gateway module registers a function that is asked before every approval and every start, and it can only refuse. An error, a panic or 10 seconds without an answer refuses with HTTP 403 `gate`, and if the module itself fails to start, its gate refuses every run.
+
+This module refuses an approval by the run's author. Because only the author or an admin may approve, every run then needs an admin other than its author:
+
+```go
+package foureyes
+
+import (
+	"context"
+	"errors"
+
+	"github.com/RapidataAI/poseidon-core/pkg/moduleapi"
+	"github.com/RapidataAI/poseidon-core/pkg/writerunsapi"
+)
+
+type Module struct{}
+
+func (Module) Manifest() moduleapi.Manifest {
+	return moduleapi.Manifest{ID: "four-eyes", Title: "Four-eyes write runs",
+		Owners: []string{"@your-team"}, Requires: []string{"write-runs"}}
+}
+
+func (Module) Provision(_ context.Context, h moduleapi.Host) error {
+	runs, ok := writerunsapi.UseRuns(h.Services())
+	if !ok {
+		return errors.New("four-eyes: the write-runs module is off")
+	}
+	runs.Gate("four-eyes", func(_ context.Context, run writerunsapi.RunView, actor moduleapi.Person, phase writerunsapi.GatePhase) error {
+		if phase == writerunsapi.GateApprove && actor.ID == run.AuthorID {
+			return errors.New("a second person must approve this run")
+		}
+		return nil
+	})
+	return nil
+}
+```
+
+Compile it into your own gateway build next to core's modules (`server.Main(server.Options{Modules: append(all.Core(), foureyes.Module{})})`, see [extending Poseidon](../../extend/extending-poseidon/)) and switch it on with `modules.four-eyes.enabled: true`. The same hook can enforce change freezes or require a specific group for certain capabilities.
+
+## Audit trail
+
+Every transition (`run.proposed`, `run.approved`, `run.rejected`, `run.started`, `run.finished`, `run.expired`, `run.withdrawn`) is logged as a structured line tagged `"logger":"poseidon.audit"` with the run id, vessel, author, approver, acting person, approval hash, capabilities and exit code. When a runner claims a run, a `secrets.delivered` line names (never values) the secrets it received.
+
+The run itself (script, args, hash, dry-run output, decision) and its output are kept in the gateway's PostgreSQL, never deleted or rewritten by Poseidon. Format, shipping, retention and tamper evidence: [Security › Audit trail](../../reference/security-and-architecture/#audit-trail).
+
+## Capabilities & providers
+
+A capability is both the unit of approval and the unit of provisioning. A capability whose Secret is not mounted on the gateway is reported `unavailable` at propose time (never failing silently after approval).
+
+| Capability | Provisioning / registration | Notes |
+| --- | --- | --- |
+| `noop` | Built into core | Always grantable; carries no write credentials. Ideal for validating the approval flow safely. |
+| `k8s:rollout` | Registered by default in `write-runs` | Narrow rollout ClusterRole; identity provisioned separately. |
+| `gcs:write-><bucket>[/<prefix>]` | Registered by default, unavailable until configured | Gateway impersonates a bucket SA and downscopes via a Credential Access Boundary per claim; allowlisted by `POSEIDON_RUN_GCS_WRITE_BUCKETS` (`bucket=account,…`) in `modules.write-runs.env`. |
+| `mongo:write-><db>` | Opt-in Go provider | Scoped readWrite user per named database; allowlisted by `POSEIDON_RUN_MONGO_WRITE_DBS`; while it is empty every database is refused. |
+| `rabbitmq:write` | Registered by default, unavailable until its Secret is mounted | Publish user on a named vhost. |
+| Custom deployment providers | Opt-in (`writerunsapi.Provider`) | Register external APIs or database connectors with structured `accessGrants` validated at propose and approve time. |
+
+Write runs never perform database DDL (such as creating tables or materialized views)—schema changes belong in reviewed migrations and PRs.
+
+## Standalone Run Pods (default) vs. sidecar mode
+
+`vessel.runner.mode` chooses where `poseidon-runner` executes:
+
+- **`pod` (default):** Launches a dedicated short-lived pod (`poseidon-run` ServiceAccount) per execution so the runner never shares a network namespace or sandbox with the agent container.
+- **`sidecar` (opt-in):** Runs as a second container inside the vessel pod sharing `/data`, nudged deterministically by the operator with no inbound listening port.
+
+<Aside type="caution" title="Know the limits of write runs">
+  1. **Ambient write secrets defeat the gate:** Write runs only protect resources whose write credentials live solely on the gateway. Never put standing write keys in org or user session secrets.
+  2. **Hash-pinning pins the script, not mutable data files:** If an approved script reads a CSV or JSON file from `/data`, the agent could alter that file after approval—the reviewer must check what the script reads.
+  3. **Keep `pod` runner mode in production:** `sidecar` shares the vessel pod with the agent.
+</Aside>

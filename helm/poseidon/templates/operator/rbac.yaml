@@ -1,0 +1,158 @@
+{{- /*
+Everything the operator reconciles lives in a session namespace, so its rules are a Role there and its cache watches only
+that (operator/run, VESSEL_NAMESPACE); the release namespace holds only its leader lease. Metrics auth is cluster-wide.
+*/}}
+{{- $sessionNamespaces := include "poseidon.sessionNamespaces" . | fromJsonArray }}
+{{- $releaseNamespace := include "poseidon.namespace" . }}
+{{- if not (has $releaseNamespace $sessionNamespaces) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-operator
+  namespace: {{ $releaseNamespace }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-operator
+  namespace: {{ $releaseNamespace }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-operator
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-operator
+    namespace: {{ $releaseNamespace }}
+{{- end }}
+{{- range $sessionNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: poseidon-operator
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: operator
+rules:
+  - apiGroups: ["poseidon.codes"]
+    resources: ["vessels"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["poseidon.codes"]
+    resources: ["vessels/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["poseidon.codes"]
+    resources: ["vessels/finalizers"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    # `patch` is needed by reconcileSafeToEvict, which keeps the pod's
+    # cluster-autoscaler safe-to-evict annotation in sync with activity;
+    # without it every reconcile of an out-of-sync Running vessel fails,
+    # freezing prompt delivery, queue clearing, and idle-sleep.
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    # The operator drains Vessel.Status.PendingPrompts by execing
+    # `tmux paste-buffer` into the cli-mode pod's agent session (cli_inject.go).
+    # Pod exec opens via POST, which RBAC accounts as `create` on pods/exec.
+    # This permission was moved here from the gateway: the operator is now the
+    # only component that talks to vessel pods directly.
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  # Per-vessel Gateway and HTTPRoutes for Envoy Gateway
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["gateways", "httproutes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Per-vessel certificates for spec.exposedPorts subdomains
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  # Leader election
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: poseidon-operator
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: poseidon-operator
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-operator
+    namespace: {{ include "poseidon.namespace" $ }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: poseidon-operator
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+rules:
+  # The /metrics endpoint authenticates scrapers with TokenReview and
+  # authorizes them with SubjectAccessReview (controller-runtime
+  # filters.WithAuthenticationAndAuthorization).
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+  - apiGroups: ["authorization.k8s.io"]
+    resources: ["subjectaccessreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: poseidon-operator
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: poseidon-operator
+subjects:
+  - kind: ServiceAccount
+    name: poseidon-operator
+    namespace: {{ include "poseidon.namespace" . }}

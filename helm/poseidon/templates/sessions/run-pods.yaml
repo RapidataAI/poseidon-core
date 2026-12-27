@@ -1,0 +1,131 @@
+{{- /*
+Run pods (vessel.runner.mode pod): their ServiceAccount, with no RBAC and no API token mounted, and their egress: the
+gateway, DNS, the OTLP collector (their logs) and vessel.runner.pod.egress. Rendered in every mode: run pods still running across a switch back keep both.
+*/}}
+{{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: poseidon-run
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: run
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poseidon-run-pods
+  namespace: {{ . }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: poseidon-run
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "poseidon.namespace" $ }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: poseidon-gateway
+      ports:
+        - {protocol: TCP, port: {{ $.Values.gateway.port }}}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- range $.Values.sessions.profileEgress.dnsCIDRs }}
+        - ipBlock: {cidr: {{ . }}}
+        {{- end }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- with $.Values.sessions.profileEgress.otlpCollector }}
+    {{- if and $.Values.observability.otlp.endpoint .podLabels }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: {{ .port }}}
+    {{- end }}
+    {{- end }}
+    {{- with $.Values.vessel.runner.pod.egress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- $gwNs := include "poseidon.namespace" . }}
+{{- $sessionNs := include "poseidon.sessionNamespaces" . | fromJsonArray }}
+{{- if and (eq .Values.vessel.runner.mode "pod") (include "poseidon.moduleOn" (dict "root" . "id" "write-runs")) (dig "admissionPolicy" "enabled" true (.Values.vessel.runner.pod | default dict)) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $gwNs }}-poseidon-gateway-run-pods
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: run
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: is-poseidon-gateway
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ $gwNs }}:poseidon-gateway'"
+    - name: in-session-namespace
+      expression: "request.namespace in [{{ range $i, $ns := $sessionNs }}{{ if $i }}, {{ end }}'{{ $ns }}'{{ end }}]"
+  validations:
+    - expression: "has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels && object.metadata.labels['app.kubernetes.io/name'] == 'poseidon-run' && !('poseidon.codes/vessel' in object.metadata.labels) && !('poseidon.codes/device' in object.metadata.labels)"
+      message: "poseidon-gateway run pods must carry label app.kubernetes.io/name=poseidon-run and must not spoof vessel or device selectors"
+    - expression: "object.spec.serviceAccountName == 'poseidon-run'"
+      message: "poseidon-gateway may only create run pods with serviceAccountName poseidon-run"
+    - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "poseidon-gateway run pods must set automountServiceAccountToken to false"
+    - expression: "(!has(object.spec.hostNetwork) || !object.spec.hostNetwork) && (!has(object.spec.hostPID) || !object.spec.hostPID) && (!has(object.spec.hostIPC) || !object.spec.hostIPC) && (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace) && (!has(object.spec.nodeName) || object.spec.nodeName == '') && has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot == true && has(object.spec.securityContext.runAsUser) && object.spec.securityContext.runAsUser != 0 && (!has(object.spec.securityContext.sysctls) || size(object.spec.securityContext.sysctls) == 0)"
+      message: "poseidon-gateway run pods must run non-root with non-zero UID and must not set host namespaces, nodeName, or sysctls"
+    - expression: "(object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])).all(c, (!has(c.securityContext) || ((!has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(c.securityContext.runAsNonRoot) || c.securityContext.runAsNonRoot) && (!has(c.securityContext.runAsUser) || c.securityContext.runAsUser != 0) && (!has(c.securityContext.allowPrivilegeEscalation) || !c.securityContext.allowPrivilegeEscalation) && (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default') && (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || size(c.securityContext.capabilities.add) == 0))) && (!has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)))"
+      message: "poseidon-gateway run pods must not run privileged, override runAsNonRoot, escalate privileges, add capabilities, unmask /proc, run as UID 0, or bind hostPorts"
+    - expression: "(object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : []) + (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])).all(c, (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef))) && (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef))))"
+      message: "poseidon-gateway run pods must not read secrets via env or envFrom"
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) && !has(v.csi) && !has(v.nfs) && (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s, !has(s.secret))) && (!has(v.secret) || (has(v.secret.items) && size(v.secret.items) > 0 && ((v.name == 'runner-ca' && v.secret.items.all(i, i.key == 'ca.crt')) || (v.name == 'runner-org-ca' && v.secret.items.all(i, i.key.startsWith('POSEIDON_CA_CERT_')))))))"
+      message: "poseidon-gateway run pods must not mount hostPath, csi, nfs, or arbitrary secret volumes"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $gwNs }}-poseidon-gateway-run-pods
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: run
+spec:
+  policyName: {{ $gwNs }}-poseidon-gateway-run-pods
+  validationActions:
+    - Deny
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+            {{- range $sessionNs }}
+            - {{ . | quote }}
+            {{- end }}
+{{- end }}

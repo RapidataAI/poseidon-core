@@ -1,0 +1,48 @@
+---
+title: Glossary
+description: Mapping Poseidon's dashboard terms and core concepts to plain engineering language and Kubernetes resources.
+sources:
+  - GLOSSARY.md
+  - docs/design/vessel-runtime.md
+  - docs/design/chat.md
+  - docs/design/modules.md
+---
+
+Poseidon's web dashboard names vessel lifecycle states as the Kubernetes CRD, HTTP API, logs and `kubectl` do, plus a few of its own. Use this reference to map them to the resources behind them.
+
+## Vessels & lifecycle
+
+| Term | Plain meaning | API / CRD / UI mapping |
+| --- | --- | --- |
+| **Vessel** | One isolated agent workspace: pod, persistent disk (PVC), Service, and browser terminal. | `Vessel` CR (`poseidon.codes/v1alpha1`), IDs `ves-…` |
+| **Running** | A vessel whose pod is up. | Dashboard badge for `status.phase: Running` |
+| **Sleeping** | A vessel whose pod was deleted after its idle timeout while its PVC remains retained; the next message wakes it. | Dashboard badge for `status.phase: Sleeping` |
+| **Failed** | A vessel whose pod crashed; its transcript survives. | Dashboard badge for `status.phase: Failed` |
+| **Out of memory** | A vessel whose pod was killed for exceeding its memory limit (`OOMKilled`). | Dashboard OOM state |
+| **Expired** | A vessel whose pod and PVC were removed after retention expired. | Deleted CR + PVC; chat history remains |
+| **Restore** | Bringing an Expired chat back from archived transcripts (`transcripts` module + blob bucket). Does not restore uncommitted files from the deleted disk. | **Restore chat** on Expired chats |
+| **Fleet** | The child vessels spawned by a task decomposition (`splits` module). | Child vessels linked under a flagship |
+| **Flagship** | The parent vessel coordinating a fleet of child vessels. | Root/conductor vessel in a split tree |
+
+## Chats
+
+| Term | Plain meaning | Notes |
+| --- | --- | --- |
+| **Main chat** | The primary chat that owns a piece of work: its branch, pull requests, and documents. | Avoid calling it "main thread" or "parent chat" |
+| **Fork** | A sibling chat on the **same vessel and disk** continuing a copy of another chat's transcript. | Claude Code only; avoid calling it "clone" or "branch" |
+| **Background chat** | A top-level chat a module spawned for nobody to watch (`SpawnChat.Taint`): listed and searchable, never an ask, no push. The sidebar's Background section holds it. | Avoid calling it "hidden chat" or "quiet chat" |
+| **Unlisted chat** | A chat accessible by link to everyone who can open the chat it came from, without appearing in sidebar lists. | Shared via direct link only |
+
+## Control plane & extensions
+
+| Term | Plain meaning | Where it is configured |
+| --- | --- | --- |
+| **Pack** | A versioned bundle of `rules/`, `skills/`, `mcp/`, `profiles/`, and `settings.json` layered `platform → modules → org → user`. | **Settings › What sessions get** (org/user) and `poseidon-platform` (platform/modules) |
+| **Skill** | A reusable Markdown procedure (`skills/<name>/SKILL.md`) installed into vessel workspaces on demand. | Pack directories; **Settings › What sessions get** |
+| **Rule** | Always-loaded or `paths:`-scoped Markdown instructions loaded into every session. | `rules/` in each pack |
+| **Snapshot** | Immutable revision pin capturing the exact org and user pack revisions a vessel booted with. | Pinned on vessel creation; updated on **Restart pod** |
+| **Write run** | An approval-gated, hash-pinned operational script executed by a separate runner (`sidecar` or `pod`) with credentials the agent container never holds. | `write-runs` module; **Inbox › Write runs** |
+| **Capability** | A named, narrowly-scoped permission unit for write runs (e.g., `noop`, `k8s:rollout`, `gcs:write->bucket`). | `modules.write-runs.credentials.capabilities` / `writerunsapi.Provider` |
+| **Harness** | An agent CLI adapter implementing the `pkg/harness` capability boundary (opt-in Claude Code, plus built-in open-source and custom pane adapters). | `pkg/harness` + `Manifest.Agents` |
+| **Feature module** | A self-contained Go (`pkg/moduleapi`) + React (`@poseidon/dashboard`) unit with its own Postgres schema, routes, workers, and Helm enable switch. | `modules.<id>.enabled` in Helm |
+| **Profile** | A restricted vessel configuration (`Manifest.Profiles` + `profiles/<name>/`) isolating sessions that read untrusted input. | Org pack + `poseidon-profile-egress` NetworkPolicy |

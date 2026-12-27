@@ -1,0 +1,832 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: vessels.poseidon.codes
+spec:
+  group: poseidon.codes
+  names:
+    kind: Vessel
+    listKind: VesselList
+    plural: vessels
+    singular: vessel
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.podName
+      name: Pod
+      type: string
+    - jsonPath: .status.url
+      name: URL
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Vessel is a PVC-backed agent session running in an isolated Kubernetes
+          pod.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VesselSpec defines the desired state of Vessel.
+            properties:
+              agentMode:
+                default: build
+                description: agentMode selects "build" (default) or read-only "plan"
+                  permission posture.
+                enum:
+                - build
+                - plan
+                type: string
+              chat:
+                description: 'chat is the id of the chat spec.prompt opens. Empty:
+                  the vessel hosts no chat.'
+                type: string
+              credentialRefs:
+                description: credentialRefs lists Kubernetes Secrets to mount into
+                  the agent pod.
+                items:
+                  description: CredentialRef references a Kubernetes Secret to inject
+                    into the agent pod.
+                  properties:
+                    envMapping:
+                      additionalProperties:
+                        type: string
+                      description: envMapping maps Secret keys to env var names; empty
+                        injects all keys verbatim.
+                      type: object
+                    secretRef:
+                      type: string
+                  required:
+                  - secretRef
+                  type: object
+                type: array
+              effort:
+                description: effort is the launch-time `--effort` dial; empty uses
+                  the model default.
+                enum:
+                - ""
+                - low
+                - medium
+                - high
+                - xhigh
+                - max
+                - ultracode
+                type: string
+              exposedPorts:
+                description: exposedPorts publishes pod ports on {name}.{vessel}.{baseDomain}
+                  (requires SESSION_CERT_ISSUER).
+                items:
+                  description: |-
+                    ExposedPort publishes a pod netns port on {name}.{vessel}.{baseDomain} behind a per-vessel wildcard cert,
+                    or with tcpPort as raw TCP on that port of the deployment's shared TCP host.
+                  properties:
+                    name:
+                      description: name is the subdomain label, e.g. "api" → api.{vessel}.{baseDomain}.
+                      pattern: ^[a-z]([-a-z0-9]{0,14}[a-z0-9])?$
+                      type: string
+                    port:
+                      description: port in the pod netns to expose; 2375, 3000, and
+                        7681 are reserved.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1024
+                      type: integer
+                    sso:
+                      default: true
+                      description: sso gates the subdomain behind gateway OIDC auth
+                        (default true); set false for cross-origin XHR/CORS.
+                      type: boolean
+                    tcpPort:
+                      description: tcpPort is the public port of a raw TCP exposure,
+                        reserved by the gateway; unset publishes over HTTP.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1024
+                      type: integer
+                  required:
+                  - name
+                  - port
+                  type: object
+                  x-kubernetes-validations:
+                  - message: a TCP exposure cannot have sso
+                    rule: '!has(self.tcpPort) || (has(self.sso) && !self.sso)'
+                maxItems: 10
+                type: array
+                x-kubernetes-validations:
+                - message: ports 2375, 3000, 7681, 8930 and 8931 are reserved for
+                    the session pod
+                  rule: self.all(p, !(p.port in [2375, 3000, 7681]) && (p.port !=
+                    8931 || (p.name == 'code' && (!has(p.sso) || p.sso == true)))
+                    && (p.port != 8930 || p.name == 'recording'))
+                - message: exposure name is reserved
+                  rule: self.all(p, p.name != 'www' && (p.name != 'code' || (p.port
+                    == 8931 && (!has(p.sso) || p.sso == true))) && (p.name != 'recording'
+                    || p.port == 8930) && !p.name.startsWith('session-') && !p.name.startsWith('ves-')
+                    && !p.name.startsWith('node-') && !p.name.startsWith('t-') &&
+                    !p.name.startsWith('cli-'))
+              featureRef:
+                description: featureRef is the root Vessel name shared by every node
+                  of one feature tree.
+                type: string
+              harness:
+                description: |-
+                  harness selects the agent binary in the tmux pane; orthogonal to provider. Every vessel names one:
+                  empty is an unknown harness, whose pod fails its boot and whose prompts the operator holds.
+                maxLength: 63
+                pattern: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$
+                type: string
+              image:
+                description: image is the agent pod's image; the gateway sets the
+                  deployment's vessel image at spawn.
+                type: string
+              keepWarm:
+                description: keepWarm pins the pod awake indefinitely, skipping idle-sleep.
+                type: boolean
+              keepWarmUntil:
+                description: keepWarmUntil pins the vessel awake until this deadline.
+                format: date-time
+                type: string
+              machine:
+                default: standard
+                description: machine names the profile ("standard" or chart vessel.machineProfiles);
+                  applied on next pod create.
+                type: string
+              model:
+                description: model is passed to the harness verbatim; empty uses the
+                  harness default.
+                type: string
+              moduleImages:
+                description: |-
+                  moduleImages are the enabled modules' vessel images, each mounted read-only at /opt/poseidon-modules/<id>.
+                  Stamped at spawn and moved with platformImage on wake; empty mounts none.
+                items:
+                  description: ModuleImage is one module's vessel image (moduleapi.Manifest.Vessel).
+                  properties:
+                    id:
+                      description: id is the module's manifest id, the directory it
+                        mounts at.
+                      maxLength: 40
+                      pattern: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$
+                      type: string
+                    image:
+                      description: image is the reference the pod pulls.
+                      minLength: 1
+                      type: string
+                  required:
+                  - id
+                  - image
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              ownerEmail:
+                description: ownerEmail is the owner's contact email, for display
+                  and commit co-authorship only.
+                type: string
+              ownerID:
+                description: |-
+                  ownerID is the users.id the vessel works for: every ownership check compares it, and an empty one
+                  is nobody's. The gateway always sets it.
+                type: string
+              ownerName:
+                description: ownerName is the owner's display name.
+                type: string
+              parentRef:
+                description: parentRef is the spawning Vessel's name (empty for a
+                  root); set server-side only.
+                type: string
+              platformImage:
+                description: |-
+                  platformImage is the poseidon-platform image mounted read-only at /opt/poseidon.
+                  Set at spawn and moved with image to the operator's current ones on wake (repinOnWake); empty runs those.
+                type: string
+              profile:
+                description: |-
+                  profile narrows a module-spawned vessel to one job (moduleapi.Profile): no shared or org
+                  credentials, Kubernetes token, memory, runner or Docker, and only the profile's /agent routes.
+                type: string
+              prompt:
+                description: prompt is the opening prompt staged by the entrypoint
+                  for the initial launch.
+                type: string
+              promptImages:
+                description: promptImages are attachment refs (id + in-pod path, no
+                  bytes) fetched by the entrypoint before launch.
+                items:
+                  description: QueuedImage references one attachment by ID and in-pod
+                    Path (no bytes stored in etcd).
+                  properties:
+                    id:
+                      type: string
+                    path:
+                      type: string
+                  required:
+                  - id
+                  - path
+                  type: object
+                type: array
+              provider:
+                default: claude
+                description: 'provider selects the model backend; the default is the
+                  native provider, stored on CRs: never change it.'
+                maxLength: 63
+                pattern: ^[a-z][a-z0-9]*(-[a-z0-9]+)*$
+                type: string
+              repos:
+                description: |-
+                  repos is an optional list of git repositories to pre-clone.
+                  If empty, the agent decides from its rules' repository catalog.
+                items:
+                  description: RepoRef references a git repository to clone.
+                  properties:
+                    branch:
+                      description: branch to clone; empty uses the default branch.
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - url
+                  type: object
+                type: array
+              retainUntil:
+                description: retainUntil keeps the slept vessel and its PVC until
+                  this instant even past the retention window.
+                format: date-time
+                type: string
+              runnerEnabled:
+                description: |-
+                  runnerEnabled attaches the write-run sidecar (docs/design/write-access.md), letting this
+                  session execute scripts a human approved; the gateway sets it while write-runs is on.
+                type: boolean
+              snapshot:
+                description: |-
+                  snapshot pins the packs this vessel's workspace is assembled from, resolved at spawn and
+                  re-pinned only by Update packs. Empty until the gateway pins it, at spawn or at first boot.
+                properties:
+                  image:
+                    type: string
+                  packs:
+                    items:
+                      description: PackRef pins one pack revision. Rev 0 is the copy
+                        baked into the image.
+                      properties:
+                        name:
+                          type: string
+                        rev:
+                          format: int64
+                          type: integer
+                        sha256:
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                  profile:
+                    description: profile is the effective profile of a vessel spawned
+                      with spec.profile, computed once at spawn.
+                    properties:
+                      deny:
+                        description: deny are harness tool names removed from the
+                          session.
+                        items:
+                          type: string
+                        type: array
+                      effort:
+                        type: string
+                      mcp:
+                        description: mcp are the MCP server ids the session gets,
+                          already cut to the module's allow list.
+                        items:
+                          type: string
+                        type: array
+                      model:
+                        type: string
+                      name:
+                        type: string
+                      pack:
+                        description: pack holds profiles/<name>/ (profile.yaml, AGENTS.md);
+                          "" is a profile defined in Go only.
+                        type: string
+                      secrets:
+                        description: secrets are the env var names GET /agent/secrets
+                          serves, already cut to the module's allow list.
+                        items:
+                          type: string
+                        type: array
+                      skills:
+                        description: skills are skill names from the platform, org
+                          or profile pack.
+                        items:
+                          type: string
+                        type: array
+                      web:
+                        description: web leaves the vessel's egress open; without
+                          it the pod reaches only the gateway, DNS and the model API.
+                        type: boolean
+                    required:
+                    - name
+                    type: object
+                  settings:
+                    description: settings are the owner's personal settings, pinned
+                      with the packs.
+                    properties:
+                      autoCompactWindow:
+                        description: autoCompactWindow is the context size, in tokens,
+                          the agent compacts at; 0 leaves its own.
+                        format: int32
+                        type: integer
+                      disableAutoCompact:
+                        description: disableAutoCompact stops the agent compacting
+                          on its own, idle compaction included; /compact still works.
+                        type: boolean
+                      notifyTerminal:
+                        description: notifyTerminal rings the attached terminal when
+                          a turn ends or blocks.
+                        type: boolean
+                      outputStyle:
+                        description: outputStyle names an output style a pack skill
+                          declares (output-style:); "" is the default style.
+                        type: string
+                      progressUpdates:
+                        description: progressUpdates has the agent say in a line what
+                          it is doing during a long stretch of tool calls.
+                        type: boolean
+                    type: object
+                type: object
+              storage:
+                description: storage configures the session's persistent volume.
+                properties:
+                  size:
+                    default: 4Gi
+                    description: |-
+                      size is the PVC storage request (e.g. "4Gi"), grown online up to a 50Gi cap via
+                      /agent/resize; some cloud disk types refuse volumes under 4Gi, so the default stays there.
+                    type: string
+                  storageClass:
+                    description: storageClass for the PVC. If empty, uses the cluster
+                      default.
+                    type: string
+                type: object
+              timeoutMinutes:
+                default: 30
+                description: timeoutMinutes is the idle timeout before sleep (capped
+                  at 24h so warm chat pods fit).
+                format: int32
+                maximum: 1440
+                minimum: 1
+                type: integer
+            type: object
+          status:
+            description: VesselStatus defines the observed state of Vessel.
+            properties:
+              authTokenSecret:
+                description: authTokenSecret names the per-Vessel Secret for /agent/*
+                  callbacks.
+                type: string
+              chats:
+                additionalProperties:
+                  description: VesselChat is one chat's live state on its vessel.
+                  properties:
+                    activity:
+                      allOf:
+                      - enum:
+                        - busy
+                        - idle
+                        - waiting
+                      - enum:
+                        - busy
+                        - idle
+                        - waiting
+                      description: |-
+                        VesselActivity reports whether the agent is mid-turn (busy), blocked on a user (waiting), or idle.
+                        Orthogonal to Phase and WorkState; empty means unknown (rendered as not busy).
+                      type: string
+                    activitySince:
+                      description: activitySince is when the current activity began;
+                        lastActive is the liveness heartbeat.
+                      format: date-time
+                      type: string
+                    backgroundTasks:
+                      description: backgroundTasks is in-flight background work left
+                        by the last Stop.
+                      format: int32
+                      type: integer
+                    effort:
+                      description: |-
+                        VesselEffort sets the harness's `--effort` dial; empty uses the model default.
+                        "ultracode" is xhigh plus standing multi-agent orchestration permission.
+                      enum:
+                      - ""
+                      - low
+                      - medium
+                      - high
+                      - xhigh
+                      - max
+                      - ultracode
+                      type: string
+                    end:
+                      description: end asks the operator to kill this chat's pane
+                        and then delete the entry.
+                      type: boolean
+                    fork:
+                      description: 'fork is Cut(source pane, anchor): the operator
+                        seeds this chat''s transcript from it.'
+                      type: string
+                    lastActive:
+                      format: date-time
+                      type: string
+                    lastTurnDetail:
+                      type: string
+                    lastTurnEndedAt:
+                      format: date-time
+                      type: string
+                    lastTurnReason:
+                      description: VesselTurnReason classifies how the last turn ended
+                        on an idle transition (defaults to completed).
+                      enum:
+                      - completed
+                      - error
+                      - interrupted
+                      type: string
+                    limit:
+                      description: limit is the usage-limit error kind (rate_limit,
+                        billing_error) of the last turn; cleared next turn.
+                      type: string
+                    limitResumeAt:
+                      description: limitResumeAt is when Poseidon continues the chat
+                        after its usage limit; limitResumedAt is when it last did.
+                      format: date-time
+                      type: string
+                    limitResumedAt:
+                      format: date-time
+                      type: string
+                    model:
+                      description: 'model and effort: nil follows the spec; "" is
+                        an explicit reset to it.'
+                      type: string
+                    rewind:
+                      description: 'rewind is Cut(nonce, anchor): the next delivery
+                        restarts the agent from anchor.'
+                      type: string
+                    session:
+                      description: 'session names this chat''s pane: minted once,
+                        never parsed. "" is the base pane, the owning chat''s.'
+                      type: string
+                    subagents:
+                      description: subagents is in-flight subagent count; nonzero
+                        counts as live even when activity is idle.
+                      format: int32
+                      type: integer
+                    undelivered:
+                      description: |-
+                        undelivered is the prompt the operator gave up delivering, whole, for the chat to resend;
+                        cleared by a resend or the chat's next turn.
+                      properties:
+                        approve:
+                          description: approve answers the ExitPlanMode plan-review
+                            dialog (best-effort, never retried).
+                          type: boolean
+                        attempts:
+                          description: attempts counts delivery tries started, stamped
+                            before each exec so crashes still count toward the cap.
+                          format: int32
+                          type: integer
+                        compact:
+                          description: compact triggers context compaction (best-effort,
+                            never retried).
+                          type: boolean
+                        id:
+                          type: string
+                        images:
+                          description: images are attachment refs (id + in-pod path,
+                            no bytes) fetched by the operator before delivery.
+                          items:
+                            description: QueuedImage references one attachment by
+                              ID and in-pod Path (no bytes stored in etcd).
+                            properties:
+                              id:
+                                type: string
+                              path:
+                                type: string
+                            required:
+                            - id
+                            - path
+                            type: object
+                          type: array
+                        interrupt:
+                          description: interrupt drops undelivered prompts queued
+                            ahead of it for the same session and sends Escape.
+                          type: boolean
+                        prompt:
+                          type: string
+                        queuedAt:
+                          format: date-time
+                          type: string
+                        selectOption:
+                          description: selectOption picks the 0-based option of a
+                            relayed modal TUI dialog (best-effort, never retried).
+                          format: int32
+                          type: integer
+                        sessionKey:
+                          description: sessionKey is the pane the prompt goes to (""
+                            = the base pane).
+                          type: string
+                        source:
+                          type: string
+                        state:
+                          description: state tracks delivery progress (empty reads
+                            as Pending).
+                          enum:
+                          - Pending
+                          - Submitted
+                          - Observed
+                          - Completed
+                          type: string
+                      required:
+                      - prompt
+                      type: object
+                    waitingKind:
+                      description: waitingKind classifies WaitingReason (WaitKindPlan,
+                        WaitKindDeliveryFailed, WaitKindDialog, or "").
+                      type: string
+                    waitingReason:
+                      description: waitingReason is the question shown while waiting;
+                        cleared on busy or idle.
+                      type: string
+                  type: object
+                description: chats is each chat's live state, keyed by chat id; spec.chat's
+                  entry may be absent until it has state.
+                type: object
+              completionTime:
+                format: date-time
+                type: string
+              exposedURLs:
+                additionalProperties:
+                  type: string
+                description: exposedURLs maps spec.exposedPorts names to public URLs.
+                type: object
+              failureReason:
+                description: failureReason says why the pod failed while phase is
+                  Failed; cleared when Running again.
+                type: string
+              lastActivityTime:
+                format: date-time
+                type: string
+              lastOOMKillTime:
+                format: date-time
+                type: string
+              pendingPrompts:
+                description: pendingPrompts is the operator-drained delivery queue
+                  (at-least-once; entries leave at Observed).
+                items:
+                  description: |-
+                    QueuedPrompt is one message or control action awaiting operator delivery into a cli vessel.
+                    State walks Pending → Submitted → Observed; entries leave the queue only at Observed.
+                  properties:
+                    approve:
+                      description: approve answers the ExitPlanMode plan-review dialog
+                        (best-effort, never retried).
+                      type: boolean
+                    attempts:
+                      description: attempts counts delivery tries started, stamped
+                        before each exec so crashes still count toward the cap.
+                      format: int32
+                      type: integer
+                    compact:
+                      description: compact triggers context compaction (best-effort,
+                        never retried).
+                      type: boolean
+                    id:
+                      type: string
+                    images:
+                      description: images are attachment refs (id + in-pod path, no
+                        bytes) fetched by the operator before delivery.
+                      items:
+                        description: QueuedImage references one attachment by ID and
+                          in-pod Path (no bytes stored in etcd).
+                        properties:
+                          id:
+                            type: string
+                          path:
+                            type: string
+                        required:
+                        - id
+                        - path
+                        type: object
+                      type: array
+                    interrupt:
+                      description: interrupt drops undelivered prompts queued ahead
+                        of it for the same session and sends Escape.
+                      type: boolean
+                    prompt:
+                      type: string
+                    queuedAt:
+                      format: date-time
+                      type: string
+                    selectOption:
+                      description: selectOption picks the 0-based option of a relayed
+                        modal TUI dialog (best-effort, never retried).
+                      format: int32
+                      type: integer
+                    sessionKey:
+                      description: sessionKey is the pane the prompt goes to ("" =
+                        the base pane).
+                      type: string
+                    source:
+                      type: string
+                    state:
+                      description: state tracks delivery progress (empty reads as
+                        Pending).
+                      enum:
+                      - Pending
+                      - Submitted
+                      - Observed
+                      - Completed
+                      type: string
+                  required:
+                  - prompt
+                  type: object
+                type: array
+              pendingQuestions:
+                description: pendingQuestions holds open AskUserQuestion / relayed-dialog
+                  prompts for the dashboard.
+                items:
+                  description: VesselPendingQuestion is one AskUserQuestion or relayed
+                    TUI dialog waiting on user input.
+                  properties:
+                    askedAt:
+                      format: date-time
+                      type: string
+                    dialog:
+                      description: dialog marks a modal TUI dialog answered via QueuedPrompt.SelectOption
+                        instead of a follow-up prompt.
+                      type: boolean
+                    id:
+                      type: string
+                    questions:
+                      items:
+                        description: VesselQuestion mirrors one entry of AskUserQuestion's
+                          `questions[]`.
+                        properties:
+                          header:
+                            type: string
+                          multiSelect:
+                            type: boolean
+                          options:
+                            description: options are selectable choices; empty means
+                              free-text.
+                            items:
+                              description: VesselQuestionOption is one selectable
+                                choice for a VesselQuestion.
+                              properties:
+                                description:
+                                  type: string
+                                label:
+                                  type: string
+                                preview:
+                                  description: preview is optional markdown rendered
+                                    beside the choice.
+                                  type: string
+                              required:
+                              - label
+                              type: object
+                            type: array
+                          question:
+                            type: string
+                        required:
+                        - question
+                        type: object
+                      type: array
+                    sessionKey:
+                      description: sessionKey is the pane that asked ("" = the base
+                        pane).
+                      type: string
+                  required:
+                  - id
+                  - questions
+                  type: object
+                type: array
+              pendingRetitles:
+                description: pendingRetitles holds "refresh title" requests, drained
+                  at-most-once and never delivered as a turn.
+                items:
+                  description: QueuedRetitle is one requested retitle, drained at-most-once
+                    into the in-pod title pass.
+                  properties:
+                    digest:
+                      type: string
+                    queuedAt:
+                      format: date-time
+                      type: string
+                    sessionKey:
+                      description: sessionKey is the pane whose chat is retitled (""
+                        = the base pane).
+                      type: string
+                  required:
+                  - digest
+                  type: object
+                type: array
+              pendingRuns:
+                description: pendingRuns holds approved write-run IDs drained at-most-once
+                  to nudge the runner sidecar.
+                items:
+                  description: QueuedRun is one write-run dispatch drained at-most-once;
+                    carries only RunID (never scripts/creds).
+                  properties:
+                    queuedAt:
+                      format: date-time
+                      type: string
+                    runID:
+                      format: int64
+                      type: integer
+                  required:
+                  - runID
+                  type: object
+                type: array
+              phase:
+                description: VesselPhase is the operator-owned pod lifecycle phase.
+                enum:
+                - Running
+                - Sleeping
+                - Failed
+                type: string
+              podName:
+                type: string
+              pvcName:
+                type: string
+              runHeartbeat:
+                description: runHeartbeat is the runner sidecar's last heartbeat;
+                  while fresh, blocks idle-sleep and eviction.
+                format: date-time
+                type: string
+              runnerTokenSecret:
+                description: runnerTokenSecret names the per-Vessel Secret mounted
+                  only in the runner sidecar for /runner/*.
+                type: string
+              schedulingIssue:
+                description: schedulingIssue records why a Pending pod cannot be placed;
+                  nil once placed or non-Running.
+                properties:
+                  detail:
+                    description: detail is the scheduler's own PodScheduled message.
+                    type: string
+                  reason:
+                    description: SchedulingReason classifies a VesselSchedulingIssue.
+                    enum:
+                    - VolumeZone
+                    - Capacity
+                    - GPU
+                    - Other
+                    type: string
+                  since:
+                    description: since is when the session first became unschedulable.
+                    format: date-time
+                    type: string
+                required:
+                - reason
+                - since
+                type: object
+              startTime:
+                format: date-time
+                type: string
+              summary:
+                description: summary is the short human-readable title generated in-pod
+                  and posted via /agent/chat/title.
+                type: string
+              url:
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

@@ -1,0 +1,19 @@
+{{- $prefix := .Module.prefix }}
+{{- if and (or .Module.bucket (dig "bucket" "" (.Values.storage | default dict))) (kindIs "string" $prefix) (ne $prefix "dump/") }}
+env:
+  # "" is the bucket's root, which the gateway tells from an unset prefix by "/".
+  - name: POSEIDON_DUMP_PREFIX
+    value: {{ $prefix | default "/" | quote }}
+{{- end }}
+{{- $ext := dig "external" dict (.Values.ingress | default dict) }}
+{{- with and $ext.enabled .Module.publicLinkURL }}
+{{- $u := urlParse . }}
+{{- if ne $u.host $ext.host }}
+{{- fail (printf "modules.dump.publicLinkURL host %s must be ingress.external.host %s" $u.host $ext.host) }}
+{{- end }}
+{{- if ne $u.path "/dump/_share" }}
+{{- fail (printf "modules.dump.publicLinkURL path %s must be /dump/_share; never expose the /dump prefix" $u.path) }}
+{{- end }}
+# The gateway answers this path on this host only with a staged image a sealed token names.
+externalExactPaths: [/dump/_share]
+{{- end }}

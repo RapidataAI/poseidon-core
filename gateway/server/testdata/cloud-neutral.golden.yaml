@@ -1,0 +1,250 @@
+# Source: poseidon/templates/gateway/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: poseidon-gateway
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+    app.kubernetes.io/component: gateway
+---
+# Source: poseidon/templates/secret-store.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: poseidon-sa
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+---
+# Source: poseidon/templates/sessions/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: poseidon-agent
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+    app.kubernetes.io/component: agent
+automountServiceAccountToken: false
+---
+# Source: poseidon/templates/gateway/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: poseidon-gateway
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+    app.kubernetes.io/component: gateway
+  annotations:
+    cloud.google.com/backend-config: '{"default":"poseidon-gateway"}'
+    # GKE stops adding this by default once NetworkPolicy is enforced, and a gce Ingress cannot use a bare ClusterIP.
+    cloud.google.com/neg: '{"ingress":true}'
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/name: poseidon-gateway
+---
+# Source: poseidon/templates/gateway/external-ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: poseidon-external-ingress
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    kubernetes.io/ingress.global-static-ip-name: "poseidon-external-ip"
+    kubernetes.io/ingress.class: gce
+    networking.gke.io/v1beta1.FrontendConfig: poseidon-http-to-https
+spec:
+  rules:
+    - host: "hooks.example"
+      http:
+        paths:
+          - path: /webhook
+            pathType: Prefix
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  name: http
+          - path: /health
+            pathType: Exact
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  name: http
+          - path: "/mcp"
+            pathType: Prefix
+            backend:
+              service:
+                name: poseidon-gateway
+                port:
+                  name: http
+  tls:
+    - hosts:
+        - "hooks.example"
+      secretName: poseidon-external-cert
+---
+# Source: poseidon/templates/gateway/external-ingress.yaml
+# Without a health check the NEG readiness gate passes at once, so a rollout kills the old pod
+# before GCLB routes to the new one.
+apiVersion: cloud.google.com/v1
+kind: BackendConfig
+metadata:
+  name: poseidon-gateway
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+spec:
+  healthCheck:
+    type: HTTP
+    requestPath: /health
+    port: 8080
+    checkIntervalSec: 5
+    timeoutSec: 3
+    healthyThreshold: 1
+    unhealthyThreshold: 2
+  connectionDraining:
+    drainingTimeoutSec: 30
+---
+# Source: poseidon/templates/secrets/gateway-db-url.yaml
+# Syncs the gateway's Postgres connection URL from the secret store into the
+# Secret the gateway Deployment reads as DATABASE_URL. Leave it off where the
+# URL Secret is written by something else in-cluster, which is the prod path.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: poseidon-gateway-db-url
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+spec:
+  secretStoreRef:
+    name: poseidon-secret-store
+    kind: SecretStore
+  target:
+    name: poseidon-gateway-db-url
+    creationPolicy: Owner
+  data:
+    - secretKey: DATABASE_URL
+      remoteRef:
+        key: poseidon-gateway-db-url
+---
+# Source: poseidon/templates/secrets/image-pull-secret.yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ghcr-pull-secret
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+spec:
+  secretStoreRef:
+    name: poseidon-secret-store
+    kind: SecretStore
+  target:
+    name: ghcr-pull-secret
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      type: kubernetes.io/dockerconfigjson
+      data:
+        .dockerconfigjson: |
+          {"auths":{"ghcr.io":{"username":"bot","password":"{{ .token }}","auth":"{{ printf "%s:%s" "bot" .token | b64enc }}"}}}
+  data:
+    - secretKey: token
+      remoteRef:
+        key: poseidon-ghcr-token
+---
+# Source: poseidon/templates/secrets/mcp-oauth-client-secrets.yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: mcp
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+spec:
+  secretStoreRef:
+    name: poseidon-secret-store
+    kind: SecretStore
+  target:
+    name: mcp
+    creationPolicy: Owner
+  data:
+    - secretKey: client-secret
+      remoteRef:
+        key: mcp
+---
+# Source: poseidon/templates/secrets/oidc-cookie-secret.yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cookie
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+spec:
+  secretStoreRef:
+    name: poseidon-secret-store
+    kind: SecretStore
+  target:
+    name: cookie
+    creationPolicy: Owner
+  data:
+    - secretKey: OIDC_COOKIE_SECRET
+      remoteRef:
+        key: cookie
+---
+# Source: poseidon/templates/gateway/external-ingress.yaml
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: poseidon-http-to-https
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+spec:
+  redirectToHttps:
+    enabled: true
+    responseCodeName: MOVED_PERMANENTLY_DEFAULT
+---
+# Source: poseidon/templates/secret-store.yaml
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: poseidon-secret-store
+  namespace: poseidon
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: poseidon
+spec:
+  provider:
+    gcpsm:
+      projectID: "p"
+      auth:
+        workloadIdentity:
+          serviceAccountRef:
+            name: poseidon-sa
+            namespace: poseidon

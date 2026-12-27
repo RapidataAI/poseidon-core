@@ -1,0 +1,14 @@
+{{- with .Values.gateway.sidebar.orgRules }}
+# The org's sidebar rules layer: applied after Poseidon's platform rules, before each person's own.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: poseidon-sidebar-rules
+  namespace: {{ include "poseidon.namespace" $ }}
+  labels:
+    {{- include "poseidon.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: gateway
+data:
+  org.rules: |
+    {{- . | nindent 4 }}
+{{- end }}

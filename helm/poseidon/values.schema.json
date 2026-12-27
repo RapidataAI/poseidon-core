@@ -1,0 +1,1393 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Poseidon Helm Chart Values",
+  "description": "Closed: a key no chart reads fails the render. Removed keys and their replacements: UPGRADING.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "connectors": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "binary": {"minLength": 1, "type": "string"},
+          "capabilities": {"items": {"type": "string"}, "type": "array"},
+          "configMap": {"type": "string"},
+          "mountPath": {"type": "string"},
+          "name": {"minLength": 1, "type": "string"},
+          "stripEnvKeys": {"items": {"type": "string"}, "type": "array"},
+          "tokenEnvKey": {"type": "string"}
+        },
+        "required": ["name", "binary"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "enabled": {"type": ["boolean", "null"]},
+    "env": {
+      "items": {
+        "additionalProperties": false,
+        "maxProperties": 2,
+        "properties": {
+          "name": {"minLength": 1, "type": "string"},
+          "value": {"type": "string"},
+          "valueFrom": {
+            "additionalProperties": false,
+            "maxProperties": 1,
+            "minProperties": 1,
+            "properties": {
+              "configMapKeyRef": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {"minLength": 1, "type": "string"},
+                  "name": {"minLength": 1, "type": "string"},
+                  "optional": {"type": "boolean"}
+                },
+                "required": ["name", "key"],
+                "type": "object"
+              },
+              "fieldRef": {
+                "additionalProperties": false,
+                "properties": {"apiVersion": {"type": "string"}, "fieldPath": {"minLength": 1, "type": "string"}},
+                "required": ["fieldPath"],
+                "type": "object"
+              },
+              "resourceFieldRef": {
+                "additionalProperties": false,
+                "properties": {
+                  "containerName": {"type": "string"},
+                  "divisor": {"type": "string"},
+                  "resource": {"minLength": 1, "type": "string"}
+                },
+                "required": ["resource"],
+                "type": "object"
+              },
+              "secretKeyRef": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {"minLength": 1, "type": "string"},
+                  "name": {"minLength": 1, "type": "string"},
+                  "optional": {"type": "boolean"}
+                },
+                "required": ["name", "key"],
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
+      "type": ["array", "null"]
+    },
+    "envFrom": {
+      "items": {
+        "additionalProperties": false,
+        "oneOf": [{"required": ["configMapRef"]}, {"required": ["secretRef"]}],
+        "properties": {
+          "configMapRef": {
+            "additionalProperties": false,
+            "properties": {"name": {"minLength": 1, "type": "string"}, "optional": {"type": "boolean"}},
+            "required": ["name"],
+            "type": "object"
+          },
+          "prefix": {"type": "string"},
+          "secretRef": {
+            "additionalProperties": false,
+            "properties": {"name": {"minLength": 1, "type": "string"}, "optional": {"type": "boolean"}},
+            "required": ["name"],
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "type": ["array", "null"]
+    },
+    "externalExactPaths": {"items": {"pattern": "^/[^?#\\s]+$", "type": "string"}, "type": "array"},
+    "externalPaths": {"items": {"pattern": "^/[^?#\\s]+$", "type": "string"}, "type": "array"},
+    "hooksTemplate": {"type": "string"},
+    "init": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {"items": {"type": "string"}, "minItems": 1, "type": "array"},
+        "env": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 2,
+            "properties": {
+              "name": {"minLength": 1, "type": "string"},
+              "value": {"type": "string"},
+              "valueFrom": {
+                "additionalProperties": false,
+                "maxProperties": 1,
+                "minProperties": 1,
+                "properties": {
+                  "configMapKeyRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {"minLength": 1, "type": "string"},
+                      "name": {"minLength": 1, "type": "string"},
+                      "optional": {"type": "boolean"}
+                    },
+                    "required": ["name", "key"],
+                    "type": "object"
+                  },
+                  "fieldRef": {
+                    "additionalProperties": false,
+                    "properties": {"apiVersion": {"type": "string"}, "fieldPath": {"minLength": 1, "type": "string"}},
+                    "required": ["fieldPath"],
+                    "type": "object"
+                  },
+                  "resourceFieldRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "containerName": {"type": "string"},
+                      "divisor": {"type": "string"},
+                      "resource": {"minLength": 1, "type": "string"}
+                    },
+                    "required": ["resource"],
+                    "type": "object"
+                  },
+                  "secretKeyRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {"minLength": 1, "type": "string"},
+                      "name": {"minLength": 1, "type": "string"},
+                      "optional": {"type": "boolean"}
+                    },
+                    "required": ["name", "key"],
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": ["name"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "envFrom": {
+          "items": {
+            "additionalProperties": false,
+            "oneOf": [{"required": ["configMapRef"]}, {"required": ["secretRef"]}],
+            "properties": {
+              "configMapRef": {
+                "additionalProperties": false,
+                "properties": {"name": {"minLength": 1, "type": "string"}, "optional": {"type": "boolean"}},
+                "required": ["name"],
+                "type": "object"
+              },
+              "prefix": {"type": "string"},
+              "secretRef": {
+                "additionalProperties": false,
+                "properties": {"name": {"minLength": 1, "type": "string"}, "optional": {"type": "boolean"}},
+                "required": ["name"],
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "resources": {"type": "object"}
+      },
+      "required": ["command"],
+      "type": "object"
+    },
+    "operator": {
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 2,
+            "properties": {
+              "name": {"minLength": 1, "type": "string"},
+              "value": {"type": "string"},
+              "valueFrom": {
+                "additionalProperties": false,
+                "maxProperties": 1,
+                "minProperties": 1,
+                "properties": {
+                  "configMapKeyRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {"minLength": 1, "type": "string"},
+                      "name": {"minLength": 1, "type": "string"},
+                      "optional": {"type": "boolean"}
+                    },
+                    "required": ["name", "key"],
+                    "type": "object"
+                  },
+                  "fieldRef": {
+                    "additionalProperties": false,
+                    "properties": {"apiVersion": {"type": "string"}, "fieldPath": {"minLength": 1, "type": "string"}},
+                    "required": ["fieldPath"],
+                    "type": "object"
+                  },
+                  "resourceFieldRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "containerName": {"type": "string"},
+                      "divisor": {"type": "string"},
+                      "resource": {"minLength": 1, "type": "string"}
+                    },
+                    "required": ["resource"],
+                    "type": "object"
+                  },
+                  "secretKeyRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {"minLength": 1, "type": "string"},
+                      "name": {"minLength": 1, "type": "string"},
+                      "optional": {"type": "boolean"}
+                    },
+                    "required": ["name", "key"],
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": ["name"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "envFrom": {
+          "items": {
+            "additionalProperties": false,
+            "oneOf": [{"required": ["configMapRef"]}, {"required": ["secretRef"]}],
+            "properties": {
+              "configMapRef": {
+                "additionalProperties": false,
+                "properties": {"name": {"minLength": 1, "type": "string"}, "optional": {"type": "boolean"}},
+                "required": ["name"],
+                "type": "object"
+              },
+              "prefix": {"type": "string"},
+              "secretRef": {
+                "additionalProperties": false,
+                "properties": {"name": {"minLength": 1, "type": "string"}, "optional": {"type": "boolean"}},
+                "required": ["name"],
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "sessionExtraEgress": {
+      "items": {
+        "properties": {"to": {"items": {"minProperties": 1, "type": "object"}, "minItems": 1, "type": "array"}},
+        "required": ["to"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "vessel": {
+      "additionalProperties": false,
+      "properties": {
+        "env": {
+          "items": {
+            "additionalProperties": false,
+            "maxProperties": 2,
+            "properties": {
+              "name": {"minLength": 1, "type": "string"},
+              "value": {"type": "string"},
+              "valueFrom": {
+                "additionalProperties": false,
+                "maxProperties": 1,
+                "minProperties": 1,
+                "properties": {
+                  "configMapKeyRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {"minLength": 1, "type": "string"},
+                      "name": {"minLength": 1, "type": "string"},
+                      "optional": {"type": "boolean"}
+                    },
+                    "required": ["name", "key"],
+                    "type": "object"
+                  },
+                  "fieldRef": {
+                    "additionalProperties": false,
+                    "properties": {"apiVersion": {"type": "string"}, "fieldPath": {"minLength": 1, "type": "string"}},
+                    "required": ["fieldPath"],
+                    "type": "object"
+                  },
+                  "resourceFieldRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "containerName": {"type": "string"},
+                      "divisor": {"type": "string"},
+                      "resource": {"minLength": 1, "type": "string"}
+                    },
+                    "required": ["resource"],
+                    "type": "object"
+                  },
+                  "secretKeyRef": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {"minLength": 1, "type": "string"},
+                      "name": {"minLength": 1, "type": "string"},
+                      "optional": {"type": "boolean"}
+                    },
+                    "required": ["name", "key"],
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": ["name"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "vesselExposures": {
+      "items": {
+        "additionalProperties": false,
+        "allOf": [
+          {"if": {"properties": {"port": {"const": 8930}}}, "then": {"properties": {"name": {"const": "recording"}}}},
+          {"if": {"properties": {"name": {"const": "recording"}}}, "then": {"properties": {"port": {"const": 8930}}}},
+          {"if": {"properties": {"port": {"const": 8931}}}, "then": {"properties": {"name": {"const": "code"}}}},
+          {
+            "if": {"properties": {"name": {"const": "code"}}},
+            "then": {"properties": {"port": {"const": 8931}, "sso": {"const": true}}}
+          }
+        ],
+        "properties": {
+          "name": {
+            "not": {"anyOf": [{"enum": ["www"]}, {"pattern": "^(ves|session|node|t|cli)-"}]},
+            "pattern": "^[a-z]([-a-z0-9]{0,14}[a-z0-9])?$",
+            "type": "string"
+          },
+          "port": {"maximum": 65535, "minimum": 1024, "not": {"enum": [2375, 3000, 7681]}, "type": "integer"},
+          "sso": {"type": "boolean"}
+        },
+        "required": ["name", "port"],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "vesselImage": {"type": "boolean"},
+    "volumeMounts": {"items": {"required": ["name", "mountPath"], "type": "object"}, "type": "array"},
+    "volumes": {
+      "items": {
+        "additionalProperties": false,
+        "maxProperties": 2,
+        "minProperties": 2,
+        "properties": {
+          "configMap": {"type": "object"},
+          "emptyDir": {"type": "object"},
+          "name": {"minLength": 1, "type": "string"},
+          "projected": {"type": "object"},
+          "secret": {"type": "object"}
+        },
+        "required": ["name"],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"type": "string"},
+        "createNamespace": {"type": "boolean"},
+        "clusterDomain": {"type": "string"},
+        "imageTag": {"type": ["string", "number"]},
+        "requireChartTag": {"type": "boolean"},
+        "podLabels": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "sessions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"type": "string"},
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ingressFrom": {"type": "array", "items": {"type": "object"}},
+            "egressExceptCIDRs": {"type": "array", "items": {"type": "string"}},
+            "blockMetadataServer": {"type": "boolean"},
+            "extraEgress": {"type": "array", "items": {"type": "object"}}
+          }
+        },
+        "profileEgress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dnsCIDRs": {"type": "array", "items": {"type": "string"}},
+            "cidrs": {"type": "array", "items": {"type": "string"}},
+            "otlpCollector": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "properties": {
+                "namespace": {"type": "string"},
+                "podLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+                "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+              }
+            }
+          }
+        }
+      }
+    },
+    "sharedPolicy": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "ceiling": {"type": ["object", "null"], "additionalProperties": {"type": "boolean"}},
+        "defaults": {"type": ["object", "null"], "additionalProperties": {"type": "boolean"}}
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vessel": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"repository": {"type": "string"}, "tag": {"type": ["string", "number"]}}
+        },
+        "platform": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"repository": {"type": "string"}, "tag": {"type": ["string", "number"]}}
+        },
+        "gateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"repository": {"type": "string"}, "tag": {"type": ["string", "number"]}}
+        },
+        "operator": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"repository": {"type": "string"}, "tag": {"type": ["string", "number"]}}
+        },
+        "modules": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"repository": {"type": "string", "pattern": "\\{id\\}"}}
+        },
+        "pullSecrets": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "observability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "logLevel": {"type": "string"},
+        "environment": {"type": "string"},
+        "otlp": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {"type": "string"},
+            "captureAgentContent": {"type": "boolean"},
+            "browserEndpoint": {"type": "string"}
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"enabled": {"type": "boolean"}, "interval": {"type": ["string", "integer"]}}
+        },
+        "traces": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}},
+        "logs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"enabled": {"type": "boolean"}, "console": {"type": "boolean"}}
+        }
+      }
+    },
+    "vcs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {"type": "string"},
+        "defaultNamespace": {"type": "string"},
+        "allowedNamespaces": {"type": "array", "items": {"type": "string"}},
+        "gitAuthor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"name": {"type": "string"}, "email": {"type": "string"}}
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": {"type": "string", "enum": ["", "gcs", "s3", "fs"]},
+        "bucket": {"type": "string"},
+        "attachments": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "backend": {"type": "string", "enum": ["", "gcs", "s3", "fs"]},
+            "bucket": {"type": "string"},
+            "prefix": {"type": "string"}
+          }
+        },
+        "s3": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {"type": "string"},
+            "region": {"type": "string"},
+            "forcePathStyle": {"type": "boolean"},
+            "credentialsSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {"type": "string"},
+                "accessKeyIDKey": {"type": "string"},
+                "secretAccessKeyKey": {"type": "string"}
+              }
+            },
+            "caSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"name": {"type": "string"}, "key": {"type": "string"}}
+            }
+          }
+        },
+        "fs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"existingClaim": {"type": "string"}, "root": {"type": "string"}}
+        }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 63},
+      "properties": {
+        "preset": {"type": "string", "enum": ["", "core"]},
+        "compiled": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"}},
+        "requires": {"type": "object", "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"}}},
+        "settings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind"],
+              "oneOf": [{"required": ["path"]}, {"required": ["secretRef"]}],
+              "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "kind": {"enum": ["string", "bool", "int", "duration", "url", "list", "json"]},
+                "min": {"type": "string"},
+                "max": {"type": "string"},
+                "secretRef": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name"],
+                  "oneOf": [{"required": ["key"]}, {"required": ["keyPath"]}],
+                  "properties": {
+                    "name": {"type": "string", "minLength": 1},
+                    "key": {"type": "string", "minLength": 1},
+                    "keyPath": {"type": "string", "minLength": 1},
+                    "optional": {"type": "boolean"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "browser": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"}
+          }
+        },
+        "claude": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"}
+          }
+        },
+        "dump": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"},
+            "backend": {"type": "string", "enum": ["", "gcs", "s3", "fs"]},
+            "bucket": {"type": "string"},
+            "prefix": {"type": "string"},
+            "publicURL": {"type": "string"},
+            "publicLinkURL": {"type": "string"}
+          }
+        },
+        "github": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"}
+          }
+        },
+        "mcp": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"},
+            "oauthClients": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "tokenOrigin": {"type": "string"},
+                  "clientID": {"type": "string"},
+                  "teamID": {"type": "string"},
+                  "clientSecretName": {"type": "string"},
+                  "clientSecretKey": {"type": "string"},
+                  "clientSecretRemoteKey": {"type": "string"}
+                }
+              }
+            },
+            "oauthPublicRedirectURL": {"type": "string"}
+          }
+        },
+        "memory": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"}
+          }
+        },
+        "openrouter": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"},
+            "providers": {
+              "type": "array",
+              "maxItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "baseURL", "models"],
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "not": {"const": "openrouter"}},
+                  "name": {"type": "string"},
+                  "baseURL": {"type": "string", "pattern": "^https?://"},
+                  "apiKeySecret": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {"name": {"type": "string", "minLength": 1}, "key": {"type": "string", "minLength": 1}},
+                    "required": ["name", "key"]
+                  },
+                  "models": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {"type": "string", "minLength": 1},
+                        "name": {"type": "string"},
+                        "contextLength": {"type": "integer", "minimum": 1},
+                        "outputLength": {"type": "integer", "minimum": 1}
+                      },
+                      "required": ["id"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "splits": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"}
+          }
+        },
+        "threads": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"}
+          }
+        },
+        "transcripts": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"},
+            "backend": {"type": "string", "enum": ["", "gcs", "s3", "fs"]},
+            "bucket": {"type": "string"},
+            "prefix": {"type": "string"}
+          }
+        },
+        "write-runs": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "connectors": {"$ref": "#/definitions/connectors"},
+            "enabled": {"$ref": "#/definitions/enabled"},
+            "env": {"$ref": "#/definitions/env"},
+            "envFrom": {"$ref": "#/definitions/envFrom"},
+            "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+            "externalPaths": {"$ref": "#/definitions/externalPaths"},
+            "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+            "init": {"$ref": "#/definitions/init"},
+            "operator": {"$ref": "#/definitions/operator"},
+            "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+            "vessel": {"$ref": "#/definitions/vessel"},
+            "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+            "vesselImage": {"$ref": "#/definitions/vesselImage"},
+            "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+            "volumes": {"$ref": "#/definitions/volumes"},
+            "credentials": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "mountPath": {"type": "string"},
+                "capabilities": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "slug": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+                      "secretName": {"type": "string"},
+                      "scopes": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {"env": {"type": "string"}, "values": {"type": "array", "items": {"type": "string"}}},
+                        "required": ["env", "values"]
+                      }
+                    },
+                    "required": ["slug", "secretName"]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": {
+        "type": ["object", "null"],
+        "properties": {
+          "connectors": {"$ref": "#/definitions/connectors"},
+          "enabled": {"$ref": "#/definitions/enabled"},
+          "env": {"$ref": "#/definitions/env"},
+          "envFrom": {"$ref": "#/definitions/envFrom"},
+          "externalExactPaths": {"$ref": "#/definitions/externalExactPaths"},
+          "externalPaths": {"$ref": "#/definitions/externalPaths"},
+          "hooksTemplate": {"$ref": "#/definitions/hooksTemplate"},
+          "init": {"$ref": "#/definitions/init"},
+          "operator": {"$ref": "#/definitions/operator"},
+          "sessionExtraEgress": {"$ref": "#/definitions/sessionExtraEgress"},
+          "vessel": {"$ref": "#/definitions/vessel"},
+          "vesselExposures": {"$ref": "#/definitions/vesselExposures"},
+          "vesselImage": {"$ref": "#/definitions/vesselImage"},
+          "volumeMounts": {"$ref": "#/definitions/volumeMounts"},
+          "volumes": {"$ref": "#/definitions/volumes"}
+        }
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+        "extraEnv": {"$ref": "#/definitions/env"},
+        "extraVolumes": {"type": "array", "items": {"type": "object"}},
+        "extraVolumeMounts": {"type": "array", "items": {"type": "object"}},
+        "extraInitContainers": {"type": "array", "items": {"type": "object", "properties": {"env": {"$ref": "#/definitions/env"}, "envFrom": {"$ref": "#/definitions/envFrom"}}}},
+        "replicas": {"type": "integer", "minimum": 0},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "defaultHarness": {"type": "string"},
+        "publicURL": {"type": "string"},
+        "resources": {"type": "object"},
+        "trustBundle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"configMapName": {"type": "string"}, "key": {"type": "string"}}
+        },
+        "sidebar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"orgRules": {"type": "string", "maxLength": 16384}}
+        },
+        "authz": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "admins": {"type": "array", "items": {"type": "string"}},
+            "restricted": {"type": ["object", "null"], "additionalProperties": {"type": "array", "items": {"type": "string", "minLength": 1}}},
+            "webhook": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "certManagerIssuer": {"type": "string"},
+                "caBundle": {"type": "string"},
+                "secretName": {"type": "string", "minLength": 1}
+              }
+            }
+          }
+        },
+        "packs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "org": {"type": "string"},
+            "bucket": {"type": "string"},
+            "prefix": {"type": "string"},
+            "backend": {"type": "string", "enum": ["", "gcs", "s3", "fs"]},
+            "approvalPaths": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "oidc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "issuerURL": {"type": "string"},
+            "clientID": {"type": "string"},
+            "redirectURL": {"type": "string"},
+            "postLogoutRedirectURL": {"type": "string"},
+            "cookieSecretName": {"type": "string"},
+            "cookieSecretRemoteKey": {"type": "string"},
+            "clientAuth": {"type": "string", "enum": ["", "none", "secret", "assertion"]},
+            "clientSecretName": {"type": "string"},
+            "clientAssertion": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"audience": {"type": "string"}, "expirationSeconds": {"type": "integer", "minimum": 600}}
+            },
+            "scopes": {"type": "array", "items": {"type": "string"}},
+            "useRefreshToken": {"type": "boolean"},
+            "trustUnverifiedEmail": {"type": "boolean"},
+            "groupsClaim": {"type": "string"},
+            "session": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cookieName": {"type": "string"},
+                "cookieSameSite": {"type": "string"},
+                "maxLifetime": {"type": "string"},
+                "maxInactiveLifetime": {"type": "string"},
+                "rotationInterval": {"type": "string"},
+                "revalidateInterval": {"type": "string"},
+                "revalidateGrace": {"type": "string"}
+              }
+            }
+          }
+        },
+        "localAuth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "email": {"type": "string"},
+            "name": {"type": "string"},
+            "password": {"type": "string"},
+            "passwordSecretName": {"type": "string"},
+            "passwordSecretKey": {"type": "string"},
+            "cookieSecretName": {"type": "string"}
+          }
+        }
+      }
+    },
+    "operator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+        "replicas": {"type": "integer", "minimum": 0},
+        "leaderElectionID": {"type": "string"},
+        "vesselConcurrency": {"type": "integer", "minimum": 0},
+        "resources": {"type": "object"}
+      }
+    },
+    "vessel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "baseDomain": {"type": "string"},
+        "sessionCertIssuer": {"type": "string"},
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "storageClass": {"type": "string"},
+            "createStorageClass": {"type": "boolean"},
+            "provisioner": {"type": "string"},
+            "diskType": {"type": "string"}
+          }
+        },
+        "retentionDays": {"type": "integer", "minimum": 0},
+        "repinPlatformOnWake": {"type": "boolean"},
+        "exposedPorts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string"},
+              "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+              "sso": {"type": "boolean"}
+            },
+            "required": ["name", "port"]
+          }
+        },
+        "extraEnv": {"$ref": "#/definitions/env"},
+        "connectors": {"$ref": "#/definitions/connectors"},
+        "dind": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {"type": "string", "enum": ["", "privileged", "gvisor"]},
+            "image": {"type": "string"},
+            "mtu": {"type": "integer", "minimum": 0}
+          }
+        },
+        "agentCpuRequest": {"type": ["string", "number"]},
+        "agentMemoryRequest": {"type": ["string", "number"]},
+        "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+        "tolerations": {"type": "array", "items": {"type": "object"}},
+        "machineProfiles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {"type": "boolean"},
+              "label": {"type": "string"},
+              "switchable": {"type": "boolean"},
+              "storageClass": {"type": "string"},
+              "resources": {"type": "object"},
+              "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+              "tolerations": {"type": "array", "items": {"type": "object"}}
+            }
+          }
+        },
+        "platform": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"mount": {"type": "string", "enum": ["", "image", "copy"]}}
+        },
+        "runner": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {"type": "string", "enum": ["", "sidecar", "pod"]},
+            "gatewayURL": {"type": "string"},
+            "pod": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "runtimeClassName": {"type": "string"},
+                "sandboxRuntimeClasses": {"type": ["array", "null"], "items": {"type": "string"}},
+                "labels": {"type": ["object", "null"], "additionalProperties": {"type": "string"}},
+                "runLabelKey": {"type": "string"},
+                "imagePullSecrets": {"type": ["array", "null"], "items": {"type": "string"}},
+                "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+                "tolerations": {"type": "array", "items": {"type": "object"}},
+                "egress": {"type": "array", "items": {"type": "object"}},
+                "admissionPolicy": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {"enabled": {"type": "boolean"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "overprovision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "replicas": {"type": "integer", "minimum": 0},
+        "priorityValue": {"type": "integer"},
+        "resources": {"type": "object"}
+      }
+    },
+    "vesselRBAC": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kubectlReadOnly": {"type": "boolean"},
+        "extraReadRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "apiGroups": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[^*]*$"}},
+              "resources": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[^*]+$",
+                  "not": {
+                    "enum": [
+                      "secrets",
+                      "pods/log",
+                      "pods/exec",
+                      "pods/attach",
+                      "pods/portforward",
+                      "pods/proxy",
+                      "nodes/proxy",
+                      "nodes/log",
+                      "services/proxy",
+                      "vessels",
+                      "vessels/status"
+                    ]
+                  }
+                }
+              }
+            },
+            "required": ["apiGroups", "resources"]
+          }
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["external-secrets", "existing"],
+          "description": "How Secrets are provisioned: external-secrets (ESO) or existing (cluster-managed Secrets)."
+        },
+        "secretStore": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": {"type": "boolean", "description": "Render a GCP Secret Manager store (gcpsm, Workload Identity). Other providers: false, and name/kind their own store."},
+            "name": {"type": "string"},
+            "kind": {"type": "string"},
+            "projectID": {"type": "string"},
+            "serviceAccountName": {"type": "string"}
+          }
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "host": {"type": "string"},
+        "provider": {
+          "type": "string",
+          "enum": ["gke", "generic"],
+          "description": "Cloud provider for external ingress and LoadBalancer annotations: generic or gke."
+        },
+        "clusterIssuer": {"type": "string"},
+        "external": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "host": {"type": "string"},
+            "clusterIssuer": {"type": "string"},
+            "globalStaticIpName": {"type": "string"},
+            "tlsSecretName": {"type": "string"},
+            "className": {"type": "string"},
+            "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+          }
+        },
+        "envoy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gatewayClassName": {"type": "string"},
+            "controllerName": {"type": "string"},
+            "proxyNamespace": {"type": "string"},
+            "replicas": {"type": "integer", "minimum": 0},
+            "resources": {"type": "object"},
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {"type": "string", "enum": ["LoadBalancer", "NodePort", "ClusterIP"]},
+                "loadBalancerIP": {"type": "string"},
+                "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+                "nodePort": {"type": "integer", "minimum": 0, "maximum": 65535}
+              }
+            },
+            "tcp": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "host": {"type": "string"},
+                "firstPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+                "ports": {"type": "integer", "minimum": 1, "maximum": 64},
+                "replicas": {"type": "integer", "minimum": 0},
+                "resources": {"type": "object"},
+                "service": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "type": {"type": "string", "enum": ["LoadBalancer", "NodePort", "ClusterIP"]},
+                    "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+                  }
+                }
+              }
+            },
+            "clientTimeout": {"type": "object"},
+            "backendTimeout": {"type": "object"},
+            "compressor": {"type": "array", "items": {"type": "object"}},
+            "accessLog": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "otlpService": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {"type": "string"},
+                    "namespace": {"type": "string"},
+                    "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "urlSecretName": {"type": "string"},
+        "urlSecretKey": {"type": "string"},
+        "caSecretName": {"type": "string"},
+        "caMountPath": {"type": "string"},
+        "externalSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "secretStore": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"name": {"type": "string"}, "kind": {"type": "string"}}
+            },
+            "remoteKey": {"type": "string"}
+          }
+        }
+      }
+    },
+    "postgresql": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"repository": {"type": "string"}, "tag": {"type": "string"}, "pullPolicy": {"type": "string"}}
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "username": {"type": "string"},
+            "database": {"type": "string"},
+            "password": {"type": "string"},
+            "existingSecret": {"type": "string"}
+          }
+        },
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"size": {"type": "string"}, "storageClassName": {"type": "string"}}
+        },
+        "resources": {"type": "object"}
+      }
+    },
+    "orgEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"secretName": {"type": "string"}, "caCertKeys": {"type": "array", "items": {"type": "string"}}}
+    },
+    "imagePullSecret": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "secretName": {"type": "string"},
+        "createSecret": {"type": "boolean"},
+        "server": {"type": "string"},
+        "username": {"type": "string"},
+        "secretStore": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"name": {"type": "string"}, "kind": {"type": "string"}}
+        },
+        "tokenRemoteKey": {"type": "string"}
+      }
+    }
+  }
+}
