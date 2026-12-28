@@ -215,6 +215,37 @@ type chatRecorder struct {
 	images   []moduleapi.ChatImageLink
 	turnEnds []moduleapi.TurnEndHook
 	actions  map[string]moduleapi.ChatHandler
+	uploads  map[string]upload
+}
+
+type upload struct {
+	userID string
+	file   moduleapi.Image
+}
+
+// AddUpload stores file as an upload userID made, as the dashboard composer does, and returns its id.
+func (h *Host) AddUpload(userID string, file moduleapi.Image) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.chatList.uploads == nil {
+		h.chatList.uploads = map[string]upload{}
+	}
+	id := fmt.Sprintf("00000000-0000-4000-8000-%012d", len(h.chatList.uploads)+1)
+	h.chatList.uploads[id] = upload{userID: userID, file: file}
+	return id
+}
+
+var _ moduleapi.ChatUploads = testChats{}
+
+// Upload is the file AddUpload stored for userID as id.
+func (c testChats) Upload(_ context.Context, userID, id string) (moduleapi.Image, error) {
+	c.h.mu.Lock()
+	defer c.h.mu.Unlock()
+	u, ok := c.h.chatList.uploads[id]
+	if !ok || u.userID != userID {
+		return moduleapi.Image{}, moduleapi.ErrNoUpload
+	}
+	return u.file, nil
 }
 
 // DoneMark is one MarkDone call.

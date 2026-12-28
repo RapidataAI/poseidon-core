@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -420,5 +421,37 @@ func TestForkOpensANestedChatOnTheSourcesVessel(t *testing.T) {
 	}
 	if _, err := testChatPoint(&fakeActions{}, &fakePrompter{}).Fork(ctx, moduleapi.ChatRef{Vessel: "session-x"}, moduleapi.ForkOptions{}); !errors.Is(err, errUnwired) {
 		t.Fatalf("Fork without forks = %v", err)
+	}
+}
+
+type uploadRows map[string]chatstore.Attachment
+
+func (u uploadRows) GetAttachment(_ context.Context, id string) (chatstore.Attachment, bool, error) {
+	a, ok := u[id]
+	return a, ok, nil
+}
+
+func (u uploadRows) OpenAttachment(context.Context, chatstore.Attachment) (io.ReadCloser, bool, error) {
+	return io.NopCloser(strings.NewReader("X")), true, nil
+}
+
+// A module reads only the uploads of the person it acts for.
+func TestUploadIsOnlyTheUploaders(t *testing.T) {
+	c := &ChatPoint{Uploads: uploadRows{"a1": {ID: "a1", AuthorID: "u1", Mime: "image/png", Filename: "x.png"}}}
+	for _, tc := range []struct {
+		name, user, id string
+		want           string
+	}{
+		{"the uploader", "u1", "a1", "X"},
+		{"someone else", "u2", "a1", ""},
+		{"no user", "", "a1", ""},
+		{"no such upload", "u1", "a2", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := c.Upload(context.Background(), tc.user, tc.id)
+			if string(got.Data) != tc.want || (tc.want == "") != errors.Is(err, moduleapi.ErrNoUpload) {
+				t.Fatalf("Upload = %q, %v", got.Data, err)
+			}
+		})
 	}
 }

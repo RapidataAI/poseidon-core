@@ -25,6 +25,8 @@ func (mh *moduleHost) Chats() moduleapi.ChatPoint { return moduleChats{mh} }
 
 type moduleChats struct{ mh *moduleHost }
 
+var _ moduleapi.ChatUploads = moduleChats{}
+
 func (c moduleChats) point() *agentapi.ChatPoint { return c.mh.h.svc.Chats }
 
 // Kinds keeps the prefixes until Provision returns nil; a taken one fails the module.
@@ -66,6 +68,10 @@ func (c moduleChats) Inject(ctx context.Context, to moduleapi.ChatRef, relay, pr
 		return fmt.Errorf("modhost: module %s injected with a note of kind %q it never claimed", c.mh.m.man.ID, a.Kind)
 	}
 	return c.point().Inject(ctxutil.WithoutValues(ctx), c.mh.m.man.ID, to, relay, prompt, shown)
+}
+
+func (c moduleChats) Upload(ctx context.Context, userID, id string) (moduleapi.Image, error) {
+	return c.point().Upload(ctxutil.WithoutValues(ctx), userID, id)
 }
 
 func (c moduleChats) Share(ctx context.Context, to moduleapi.ChatRef, userID string) error {

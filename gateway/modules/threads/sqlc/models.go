@@ -31,3 +31,13 @@ type Thread struct {
 	ResolvedAt  pgtype.Timestamptz `json:"resolved_at"`
 	ResolvedBy  string             `json:"resolved_by"`
 }
+
+type ThreadsImage struct {
+	ID        pgtype.UUID        `json:"id"`
+	ThreadID  pgtype.UUID        `json:"thread_id"`
+	ReplyID   pgtype.UUID        `json:"reply_id"`
+	Filename  string             `json:"filename"`
+	Mime      string             `json:"mime"`
+	Data      []byte             `json:"data"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}

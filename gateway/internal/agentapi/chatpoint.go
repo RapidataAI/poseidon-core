@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	poseidonv1alpha1 "github.com/RapidataAI/poseidon-core/api/v1alpha1"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/agents"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/chatstore"
+	"github.com/RapidataAI/poseidon-core/gateway/internal/promptimg"
 	"github.com/RapidataAI/poseidon-core/pkg/moduleapi"
 )
 
@@ -73,6 +75,42 @@ type ChatShares interface {
 	ShareChatWith(ctx context.Context, routeID, ownerID, targetID, role string) (bool, error)
 }
 
+// ChatUploads reads a composer's uploaded file; *chatstore.Store is one.
+type ChatUploads interface {
+	GetAttachment(ctx context.Context, id string) (chatstore.Attachment, bool, error)
+	OpenAttachment(ctx context.Context, att chatstore.Attachment) (io.ReadCloser, bool, error)
+}
+
+// Upload is the file userID uploaded as id; moduleapi.ErrNoUpload when someone else did or none exists.
+func (c *ChatPoint) Upload(ctx context.Context, userID, id string) (moduleapi.Image, error) {
+	if c == nil || c.Uploads == nil {
+		return moduleapi.Image{}, errUnwired
+	}
+	att, found, err := c.Uploads.GetAttachment(ctx, id)
+	if err != nil {
+		return moduleapi.Image{}, err
+	}
+	if !found || userID == "" || att.AuthorID != userID {
+		return moduleapi.Image{}, moduleapi.ErrNoUpload
+	}
+	body, ok, err := c.Uploads.OpenAttachment(ctx, att)
+	if err != nil {
+		return moduleapi.Image{}, err
+	}
+	if !ok {
+		return moduleapi.Image{}, moduleapi.ErrNoUpload
+	}
+	defer func() { _ = body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(body, promptimg.MaxBytes+1))
+	if err != nil {
+		return moduleapi.Image{}, err
+	}
+	if len(data) > promptimg.MaxBytes {
+		return moduleapi.Image{}, fmt.Errorf("agentapi: upload %s is over %d bytes", id, promptimg.MaxBytes)
+	}
+	return moduleapi.Image{Filename: att.Filename, Mime: att.Mime, Data: data}, nil
+}
+
 // ChatForks opens the session and chat row of a fork; *vessel.Router and *chatstore.Store are its halves.
 type ChatForks struct {
 	Sessions interface {
@@ -103,6 +141,8 @@ type ChatPoint struct {
 	Images ImageLinker
 	// Shares shares a chat with a person; nil answers errUnwired.
 	Shares ChatShares
+	// Uploads reads the files dashboard composers uploaded; nil answers errUnwired.
+	Uploads ChatUploads
 
 	once     sync.Once
 	mu       sync.RWMutex

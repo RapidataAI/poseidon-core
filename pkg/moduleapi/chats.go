@@ -126,6 +126,13 @@ type TurnEndHook func(ctx context.Context, ev TurnEnd)
 // reply; ok is false for a ref the module does not serve or ownerID may not publish.
 type ChatImageLink func(ctx context.Context, ownerID, ref string) (link string, ok bool)
 
+// ChatUploads reads what a person uploaded from a dashboard composer; core's ChatPoint is one, found by
+// type assertion on Host.Chats().
+type ChatUploads interface {
+	// Upload is the file userID uploaded as id; ErrNoUpload when there is no such file or someone else uploaded it.
+	Upload(ctx context.Context, userID, id string) (Image, error)
+}
+
 // ChatPoint is how a module writes into chats outside an agent request.
 type ChatPoint interface {
 	// Kinds claims ChatAction.Kind prefixes in Provision ("note" covers "note.edit");

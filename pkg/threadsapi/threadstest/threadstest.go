@@ -4,6 +4,7 @@ package threadstest
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,10 +17,14 @@ import (
 type Store struct {
 	mu      sync.Mutex
 	threads []threadsapi.Thread
+	data    map[string][]byte
 	n       int
 }
 
-var _ threadsapi.Store = (*Store)(nil)
+var (
+	_ threadsapi.Store    = (*Store)(nil)
+	_ threadsapi.Pictures = (*Store)(nil)
+)
 
 // New returns an empty Store.
 func New() *Store { return &Store{} }
@@ -40,6 +45,7 @@ func (s *Store) Create(_ context.Context, t threadsapi.NewThread) (threadsapi.Th
 	th := threadsapi.Thread{ID: s.id(), Subject: t.Subject, Anchor: anchor, Quote: t.Quote, Body: t.Body,
 		AuthorEmail: strings.ToLower(strings.TrimSpace(t.AuthorEmail)), AuthorName: t.AuthorName,
 		VesselName: t.VesselName, CreatedAt: time.Now(), Replies: []threadsapi.Reply{}}
+	th.Images = s.keep("", t.Images)
 	s.threads = append(s.threads, th)
 	return th, nil
 }
@@ -68,17 +74,27 @@ func (s *Store) Get(_ context.Context, id string) (threadsapi.Thread, error) {
 }
 
 // Reply implements threadsapi.Store.
-func (s *Store) Reply(_ context.Context, id, kind, email, name, body string) (threadsapi.Reply, error) {
+func (s *Store) Reply(ctx context.Context, id, kind, email, name, body string) (threadsapi.Reply, error) {
+	r, _, err := s.ReplyWithImages(ctx, id, kind, email, name, body, nil)
+	return r, err
+}
+
+// ReplyWithImages implements threadsapi.Pictures.
+func (s *Store) ReplyWithImages(_ context.Context, id, kind, email, name, body string,
+	images []threadsapi.NewImage,
+) (threadsapi.Reply, []threadsapi.Image, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := s.find(id)
 	if i < 0 {
-		return threadsapi.Reply{}, threadsapi.ErrNotFound
+		return threadsapi.Reply{}, nil, threadsapi.ErrNotFound
 	}
 	r := threadsapi.Reply{ID: s.id(), AuthorKind: kind, AuthorEmail: strings.ToLower(strings.TrimSpace(email)),
 		AuthorName: name, Body: body, CreatedAt: time.Now()}
+	added := s.keep(r.ID, images)
 	s.threads[i].Replies = append(s.threads[i].Replies, r)
-	return r, nil
+	s.threads[i].Images = append(s.threads[i].Images, added...)
+	return r, added, nil
 }
 
 // Resolve implements threadsapi.Store.
@@ -94,6 +110,35 @@ func (s *Store) Resolve(_ context.Context, id, by string) error {
 	return nil
 }
 
+// Image implements threadsapi.Pictures.
+func (s *Store) Image(_ context.Context, id, imageID string) (threadsapi.Image, []byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.find(id)
+	if i < 0 {
+		return threadsapi.Image{}, nil, threadsapi.ErrNotFound
+	}
+	for _, img := range s.threads[i].Images {
+		if img.ID == imageID {
+			return img, s.data[imageID], nil
+		}
+	}
+	return threadsapi.Image{}, nil, threadsapi.ErrNotFound
+}
+
+func (s *Store) keep(replyID string, images []threadsapi.NewImage) []threadsapi.Image {
+	out := make([]threadsapi.Image, 0, len(images))
+	for _, img := range images {
+		if s.data == nil {
+			s.data = map[string][]byte{}
+		}
+		id := s.id()
+		s.data[id] = img.Data
+		out = append(out, threadsapi.Image{ID: id, ReplyID: replyID, Filename: img.Filename, Mime: img.Mime})
+	}
+	return out
+}
+
 func (s *Store) find(id string) int {
 	for i, t := range s.threads {
 		if t.ID == id {
@@ -105,5 +150,6 @@ func (s *Store) find(id string) int {
 
 func clone(t threadsapi.Thread) threadsapi.Thread {
 	t.Replies = append([]threadsapi.Reply{}, t.Replies...)
+	t.Images = slices.Clone(t.Images)
 	return t
 }

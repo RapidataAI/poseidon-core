@@ -25,3 +25,16 @@ RETURNING *;
 UPDATE threads.threads
 SET resolved_at = now(), resolved_by = @resolved_by
 WHERE id = @id AND resolved_at IS NULL;
+
+-- name: AddImage :one
+INSERT INTO threads.images (thread_id, reply_id, filename, mime, data)
+VALUES (@thread_id, sqlc.narg('reply_id'), @filename, @mime, @data)
+RETURNING id;
+
+-- name: ListImages :many
+SELECT id, thread_id, reply_id, filename, mime FROM threads.images
+WHERE thread_id = ANY(@thread_ids::uuid[])
+ORDER BY created_at, id;
+
+-- name: GetImage :one
+SELECT id, reply_id, filename, mime, data FROM threads.images WHERE id = @id AND thread_id = @thread_id;

@@ -66,3 +66,6 @@ type ChatTurn struct {
 
 // ErrNoChat is a session with no chat record.
 var ErrNoChat = errors.New("moduleapi: the session has no chat record")
+
+// ErrNoUpload is an upload id that names no file the caller uploaded.
+var ErrNoUpload = errors.New("moduleapi: no such upload")

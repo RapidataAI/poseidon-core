@@ -11,6 +11,33 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addImage = `-- name: AddImage :one
+INSERT INTO threads.images (thread_id, reply_id, filename, mime, data)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id
+`
+
+type AddImageParams struct {
+	ThreadID pgtype.UUID `json:"thread_id"`
+	ReplyID  pgtype.UUID `json:"reply_id"`
+	Filename string      `json:"filename"`
+	Mime     string      `json:"mime"`
+	Data     []byte      `json:"data"`
+}
+
+func (q *Queries) AddImage(ctx context.Context, arg AddImageParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, addImage,
+		arg.ThreadID,
+		arg.ReplyID,
+		arg.Filename,
+		arg.Mime,
+		arg.Data,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const addReply = `-- name: AddReply :one
 INSERT INTO threads.replies (thread_id, author_kind, author_email, author_name, body)
 VALUES ($1, $2, $3, $4, $5)
@@ -89,6 +116,36 @@ func (q *Queries) CreateThread(ctx context.Context, arg CreateThreadParams) (Thr
 	return i, err
 }
 
+const getImage = `-- name: GetImage :one
+SELECT id, reply_id, filename, mime, data FROM threads.images WHERE id = $1 AND thread_id = $2
+`
+
+type GetImageParams struct {
+	ID       pgtype.UUID `json:"id"`
+	ThreadID pgtype.UUID `json:"thread_id"`
+}
+
+type GetImageRow struct {
+	ID       pgtype.UUID `json:"id"`
+	ReplyID  pgtype.UUID `json:"reply_id"`
+	Filename string      `json:"filename"`
+	Mime     string      `json:"mime"`
+	Data     []byte      `json:"data"`
+}
+
+func (q *Queries) GetImage(ctx context.Context, arg GetImageParams) (GetImageRow, error) {
+	row := q.db.QueryRow(ctx, getImage, arg.ID, arg.ThreadID)
+	var i GetImageRow
+	err := row.Scan(
+		&i.ID,
+		&i.ReplyID,
+		&i.Filename,
+		&i.Mime,
+		&i.Data,
+	)
+	return i, err
+}
+
 const getThread = `-- name: GetThread :one
 SELECT id, subject, anchor, quote, body, author_email, author_name, vessel_name, created_at, resolved_at, resolved_by FROM threads.threads WHERE id = $1
 `
@@ -110,6 +167,46 @@ func (q *Queries) GetThread(ctx context.Context, id pgtype.UUID) (Thread, error)
 		&i.ResolvedBy,
 	)
 	return i, err
+}
+
+const listImages = `-- name: ListImages :many
+SELECT id, thread_id, reply_id, filename, mime FROM threads.images
+WHERE thread_id = ANY($1::uuid[])
+ORDER BY created_at, id
+`
+
+type ListImagesRow struct {
+	ID       pgtype.UUID `json:"id"`
+	ThreadID pgtype.UUID `json:"thread_id"`
+	ReplyID  pgtype.UUID `json:"reply_id"`
+	Filename string      `json:"filename"`
+	Mime     string      `json:"mime"`
+}
+
+func (q *Queries) ListImages(ctx context.Context, threadIds []pgtype.UUID) ([]ListImagesRow, error) {
+	rows, err := q.db.Query(ctx, listImages, threadIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListImagesRow
+	for rows.Next() {
+		var i ListImagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.ReplyID,
+			&i.Filename,
+			&i.Mime,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listReplies = `-- name: ListReplies :many

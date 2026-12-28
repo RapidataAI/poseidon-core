@@ -43,7 +43,9 @@ type Thread struct {
 	CreatedAt  time.Time
 	ResolvedAt *time.Time
 	ResolvedBy string
-	Replies    []Reply
+	// Images are the pictures on the comment and on its replies, oldest first.
+	Images  []Image
+	Replies []Reply
 }
 
 // Reply is one answer under a thread.
@@ -65,6 +67,22 @@ type NewThread struct {
 	AuthorEmail string
 	AuthorName  string
 	VesselName  string
+	Images      []NewImage
+}
+
+// Image is a picture a person attached to a thread's comment or to a reply.
+type Image struct {
+	ID string
+	// ReplyID is the reply it was attached to; empty for the thread's own comment.
+	ReplyID  string
+	Filename string
+	Mime     string
+}
+
+// NewImage is a picture Create or Reply stores.
+type NewImage struct {
+	Filename, Mime string
+	Data           []byte
 }
 
 // Store keeps the threads. Every method takes the caller's context and is safe for concurrent use.
@@ -83,6 +101,14 @@ type Store interface {
 func Offer(services moduleapi.ServicePoint, s Store) { service.Offer(services, s) }
 
 var service = moduleapi.ServiceKey[Store]{Name: ServiceName}
+
+// Pictures is what a Store that keeps pictures adds; a module finds it by type assertion on the Store.
+type Pictures interface {
+	// ReplyWithImages is Reply carrying images.
+	ReplyWithImages(ctx context.Context, id, kind, email, name, body string, images []NewImage) (Reply, []Image, error)
+	// Image is the bytes of picture imageID attached to thread id or one of its replies; ErrNotFound otherwise.
+	Image(ctx context.Context, id, imageID string) (Image, []byte, error)
+}
 
 // Use returns the Store the threads module offers; ok is false while the module is off.
 func Use(services moduleapi.ServicePoint) (Store, bool) { return service.Use(services) }
