@@ -48,12 +48,12 @@ export const FORK = 'Fork into my session'
 // restoreLabel: the author restores their own chat; anyone else forks it.
 export const restoreLabel = (chat: Chat) => (chat.ownerEmail ? FORK : word('restore.action'))
 
-// useRestorable is the chat's snapshot when the reader can start a vessel of their own from it:
+// useRestorable is the chat's restore status when the reader can start a vessel of their own from it:
 // any chat once its host is gone, deleted or reaped, or one they may only view, as long as the
-// gateway can restore its snapshot. Anyone who may prompt a live chat forks it in place.
+// gateway can restore its snapshot or its messages. Anyone who may prompt a live chat forks it in place.
 export function useRestorable(chat: Chat, gone?: ChatHostGone) {
   const status = useTranscriptStatus(chat.id, !!gone || !!chat.viewOnly)
-  return (gone || chat.viewOnly) && status.data?.restorable ? status.data.snapshot : null
+  return (gone || chat.viewOnly) && status.data?.restorable ? status.data : null
 }
 
 // useRestoreAction names Restore or Fork to core's gone-chat notices.

@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RapidataAI/poseidon-core/pkg/moduleapi"
+	"github.com/RapidataAI/poseidon-core/pkg/moduleapi/moduletest"
 )
 
 // The vessel's side of a lost disk, run by vessel/poseidon-transcripts.sh against this handler: every
@@ -58,10 +61,10 @@ func TestScriptRestoresALostDiskInPlace(t *testing.T) {
 		"github.com/RapidataAI/poseidon-core/cmd/poseidon-init").CombinedOutput(); err != nil {
 		t.Fatalf("building poseidon-init: %v\n%s", err, out)
 	}
-	run := func(dataDir, mode string) {
+	run := func(dataDir, mode, url string) {
 		t.Helper()
 		cmd := exec.Command("bash", script, mode)
-		cmd.Env = append(os.Environ(), "DATA_DIR="+dataDir, "POSEIDON_BIN="+bin, "POSEIDON_GATEWAY_URL="+srv.URL,
+		cmd.Env = append(os.Environ(), "DATA_DIR="+dataDir, "POSEIDON_BIN="+bin, "POSEIDON_GATEWAY_URL="+url,
 			"POSEIDON_AUTH_TOKEN=token", "POSEIDON_VESSEL_NAME=session-a", "POSEIDON_HARNESS=claude",
 			"POSEIDON_HARNESSES_DIR="+harnesses,
 			"CLAUDE_CONFIG_DIR=")
@@ -84,7 +87,7 @@ func TestScriptRestoresALostDiskInPlace(t *testing.T) {
 	for name, body := range lost {
 		write(filepath.Join(old, name), body, 0o644)
 	}
-	run(old, "snapshot-now")
+	run(old, "snapshot-now", srv.URL)
 	if _, ok := store.objs[snapshotKey("session-a")]; !ok {
 		t.Fatal("the snapshot never reached the gateway")
 	}
@@ -97,7 +100,7 @@ func TestScriptRestoresALostDiskInPlace(t *testing.T) {
 	disk := filepath.Join(root, "new")
 	write(filepath.Join(disk, ".poseidon-initial-prompt"), "the opening prompt, answered days ago", 0o644)
 	write(filepath.Join(disk, ".claude/projects/-data-workspace/base.jsonl"), "written on this disk\n", 0o644)
-	run(disk, "restore")
+	run(disk, "restore", srv.URL)
 
 	for name, body := range lost {
 		got, err := os.ReadFile(filepath.Join(disk, name))
@@ -121,5 +124,26 @@ func TestScriptRestoresALostDiskInPlace(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(disk, name)); (err == nil) != want {
 			t.Errorf("%s exists = %v, want %v", name, err == nil, want)
 		}
+	}
+
+	// A chat salvaged from its recorded messages starts its agent on them.
+	authors := &moduletest.Authors{
+		Chats:   map[string]moduleapi.ChatInfo{"lost": {ID: "lost", Vessel: "ves-lost", Title: "Contract"}},
+		IDs:     map[moduletest.ChatOf]string{{Vessel: "ves-lost", SessionKey: ""}: "lost"},
+		History: map[moduletest.ChatOf][]moduleapi.ChatTurn{{Vessel: "ves-lost", SessionKey: ""}: {{Seq: 1, Role: "user", Text: "draft it"}}},
+	}
+	if _, err := store.Put(t.Context(), restoreKey("session-a"),
+		strings.NewReader(`{"sourceVessel":"ves-lost","chatId":"lost","messages":true}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	delete(store.objs, snapshotKey("session-a"))
+	salvaged := httptest.NewServer(newHost(t, store, moduletest.WithChatAuthors(authors)).Handler(vesselViewer("session-a")))
+	defer salvaged.Close()
+	fresh := filepath.Join(root, "fresh")
+	write(filepath.Join(fresh, ".keep"), "", 0o644)
+	run(fresh, "restore", salvaged.URL)
+	if got, err := os.ReadFile(filepath.Join(fresh, ".poseidon-initial-prompt")); err != nil ||
+		!strings.HasPrefix(string(got), salvageOpening) || !strings.Contains(string(got), "draft it") {
+		t.Errorf("salvage prompt = %q, %v", got, err)
 	}
 }

@@ -172,7 +172,15 @@ How a vessel pod runs, sleeps, wakes, is reached and stays alive. Read before to
   `poseidon-cli-claude.sh` resumes it with `--fork-session`. Only the conversation comes back,
   never the workspace. The new vessel runs the chat's recorded agent. Another harness keeps conversations
   in stores no filter cuts by chat (sqlite, per-workdir thread files), so it forks only a vessel's single
-  base chat, whose whole snapshot then unpacks in place as below; a chat sharing a vessel is not restorable.
+  base chat, whose whole snapshot then unpacks in place as below; such a chat falls back to its messages. A deleted
+  chat that shared its vessel restores at once: the vessel stays up for the others, so nothing waits for it to go.
+- **A chat no snapshot restores comes back from its recorded messages.** No snapshot (a vessel from before the
+  archive, or one that never finished a turn), a harness that cannot fork the chat out of a shared vessel, a
+  resume core refuses, a source snapshot gone by download time, or a fork the vessel cannot unpack
+  (`?from=messages`): the gateway then serves `restore` as `X-Poseidon-Restore-Scope: messages`, a text prompt of the
+  chat's first message and as many of the latest as fit 96 KiB (a harness takes it as one argv string), which
+  `poseidon-transcripts.sh` stages as `.poseidon-initial-prompt`. The chat stream drops its echo (the
+  `transcripts.salvage` relay); the note under the copied history says the agent has the messages, not the tool calls.
 - **A vessel that lost its disk gets every chat back, in place.** Only the same vessel comes back under its name, so a
   first boot that finds the vessel's own snapshot means it was resumed or its CR outlived its PVC (a move between
   clusters, a lost disk). The gateway then streams that snapshot whole, ahead of any restore mark,

@@ -80,6 +80,7 @@ func (m module) store(ctx context.Context, h moduleapi.Host) (Store, string, err
 // holds whatever secrets the agent's tools printed.
 func (m module) Provision(ctx context.Context, h moduleapi.Host) error {
 	h.Chats().Kinds(kindPrefix)
+	h.Chats().Relay(salvageRelay, isSalvageEcho)
 	store, where, err := m.store(ctx, h)
 	if err != nil || store == nil {
 		return err

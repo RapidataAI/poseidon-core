@@ -56,6 +56,18 @@ it('offers a deleted chat the restore in the transcript and the details panel', 
   await waitFor(() => expect(screen.getAllByRole('button', { name: 'Restore chat' })).toHaveLength(2))
 })
 
+// A chat no snapshot holds still comes back, from its recorded messages, and says what the agent lacks.
+it('offers a chat without a snapshot the restore from its messages', async () => {
+  stubFetchRoutes([{ match: () => true, body: { snapshot: null, restorable: true, pending: false, fromMessages: true } }])
+  renderWithProviders(
+    <MemoryRouter>
+      <RestoreChatCard chat={CHAT} sessionKey="" gone="deleted" />
+    </MemoryRouter>,
+  )
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Restore chat' })).toBeTruthy())
+  expect(screen.getByText(/reads the messages here, not its tool calls/)).toBeTruthy()
+})
+
 it('restores a reaped chat and opens the new one', async () => {
   const calls = serve()
   renderWithProviders(

@@ -184,7 +184,11 @@ func TestRestoreRoundTrip(t *testing.T) {
 	authors := &moduletest.Authors{Chats: map[string]moduleapi.ChatInfo{
 		"c1": {ID: "c1", Vessel: "session-a", SessionKey: "chat-1", AuthorID: "ana@example.com", Title: "Fix it"},
 		"c2": {ID: "c2", Vessel: "session-live", AuthorID: "ana@example.com"},
+		"c3": {ID: "c3", Vessel: "session-live", SessionKey: "chat-3", AuthorID: "ana@example.com", Archived: true},
+		"c4": {ID: "c4", Vessel: "session-live", SessionKey: "chat-4", AuthorID: "ana@example.com"},
+		"c5": {ID: "c5", Vessel: "session-live", AuthorID: "ana@example.com", Archived: true},
 	}, Readers: map[string][]string{
+		"c3": {"ana@example.com"}, "c4": {"ana@example.com"}, "c5": {"ana@example.com"},
 		"c1": {"ana@example.com", "bo@example.com", "viewer@example.com"},
 		"c2": {"ana@example.com", "bo@example.com"},
 	}}
@@ -208,7 +212,9 @@ func TestRestoreRoundTrip(t *testing.T) {
 		who  *moduleapi.Viewer
 		chat string
 		want string
-	}{{ana, "c1", `"restorable":true`}, {ana, "c2", `"restorable":false`}, {bo, "c2", `"restorable":true`}} {
+	}{{ana, "c1", `"restorable":true`}, {ana, "c2", `"restorable":false`}, {bo, "c2", `"restorable":true`},
+		// Deleting a chat ends only its own session: one beside others leaves the vessel up, the vessel's own takes it down.
+		{ana, "c3", `"restorable":true,"pending":false`}, {ana, "c4", `"restorable":false`}, {ana, "c5", `"restorable":false,"pending":true`}} {
 		if rec := host.Do(c.who, "GET", "/api/transcripts/chats/"+c.chat, ""); !strings.Contains(rec.Body.String(), c.want) {
 			t.Errorf("%s status of %s = %d %s, want %s", c.who.Email, c.chat, rec.Code, rec.Body, c.want)
 		}
@@ -414,5 +420,70 @@ func TestEveryHarnessSalvages(t *testing.T) {
 	authors.Chats["late"] = moduleapi.ChatInfo{ID: "late", Vessel: "ves-solo", SessionKey: "cht_late"}
 	if dl := host.Do(vesselViewer("node-000000000001"), "GET", "/agent/transcripts/restore", ""); dl.Code != http.StatusNoContent {
 		t.Errorf("a fork whose source now hosts another chat downloads %d", dl.Code)
+	}
+}
+
+// A chat no snapshot restores, or whose snapshot its vessel could not unpack, comes back from its recorded
+// messages: the new agent's first prompt holds them, and the chat stream drops that prompt's echo.
+func TestAChatWithoutItsConversationSalvagesFromItsMessages(t *testing.T) {
+	readers := []string{"ana@example.com", "bo@example.com"}
+	long := strings.Repeat("x", maxSalvageTurn)
+	var turns []moduleapi.ChatTurn
+	turns = append(turns, moduleapi.ChatTurn{Seq: 1, Role: "user", AuthorEmail: "ana@example.com", Text: "draft the contract"})
+	for i := int64(2); i < 40; i++ {
+		turns = append(turns, moduleapi.ChatTurn{Seq: i, Role: "assistant", Text: long})
+	}
+	turns = append(turns, moduleapi.ChatTurn{Seq: 40, Role: "assistant", Text: "the start date is still open"})
+	authors := &moduletest.Authors{
+		Chats: map[string]moduleapi.ChatInfo{
+			"lost":  {ID: "lost", Vessel: "ves-lost", AuthorID: "ana@example.com", Title: "Contract"},
+			"empty": {ID: "empty", Vessel: "ves-empty", AuthorID: "ana@example.com"},
+			"fork":  {ID: "fork", Vessel: "ves-fork", SessionKey: "chat-1", AuthorID: "ana@example.com"},
+		},
+		IDs: map[moduletest.ChatOf]string{{Vessel: "ves-lost", SessionKey: ""}: "lost", {Vessel: "ves-fork", SessionKey: "chat-1"}: "fork"},
+		History: map[moduletest.ChatOf][]moduleapi.ChatTurn{{Vessel: "ves-lost", SessionKey: ""}: turns,
+			{Vessel: "ves-fork", SessionKey: "chat-1"}: turns[:1]},
+		Readers: map[string][]string{"lost": readers, "empty": readers, "fork": readers},
+	}
+	store, spawner := newFakeStore(), &moduletest.Spawner{}
+	host := newHost(t, store, moduletest.WithSpawner(spawner), moduletest.WithCluster(&moduletest.Cluster{}),
+		moduletest.WithChatAuthors(authors), moduletest.WithHarness(forkingHarness))
+	host.Do(vesselViewer("ves-fork"), "PUT", "/agent/transcripts?harness="+moduleapi.NativeProvider, snapshotOf(t, map[string]string{
+		".claude/projects/-data-sessions-chat-1/a.jsonl": "the fork's conversation",
+	}))
+	ana := person("ana@example.com")
+
+	if rec := host.Do(ana, "GET", "/api/transcripts/chats/lost", ""); !strings.Contains(rec.Body.String(),
+		`"snapshot":null,"restorable":true,"pending":false,"fromMessages":true`) {
+		t.Fatalf("status of a chat without a snapshot = %s", rec.Body)
+	}
+	if rec := host.Do(ana, "POST", "/api/transcripts/chats/empty/restore", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("restoring a chat with no message = %d", rec.Code)
+	}
+	rec := host.Do(ana, "POST", "/api/transcripts/chats/lost/restore", "")
+	reqs := spawner.Requests()
+	if rec.Code != http.StatusCreated || len(reqs) != 1 || reqs[0].Resume != "" || reqs[0].Chat.History.FromChatID != "lost" ||
+		!strings.Contains(reqs[0].Chat.History.Note, "read the messages above but not its tool calls") {
+		t.Fatalf("salvage = %d %s, spawns %+v", rec.Code, rec.Body, reqs)
+	}
+	var out RestoreResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	dl := host.Do(vesselViewer(out.Vessel), "GET", "/agent/transcripts/restore", "")
+	prompt := dl.Body.String()
+	if dl.Header().Get(RestoreScopeHeader) != RestoreScopeMessages || len(prompt) > maxSalvageBytes ||
+		!strings.Contains(prompt, "draft the contract") || !strings.Contains(prompt, "the start date is still open") ||
+		!strings.Contains(prompt, "messages left out to fit") || !host.RelayEcho(prompt) {
+		t.Fatalf("salvage download = %d %v, %d bytes", dl.Code, dl.Header(), len(prompt))
+	}
+
+	// A fork from a snapshot its vessel could not unpack asks again for the chat's messages.
+	bo := person("bo@example.com")
+	rec = host.Do(bo, "POST", "/api/transcripts/chats/fork/restore", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	for query, scope := range map[string]string{"": "", "?from=messages": RestoreScopeMessages} {
+		dl := host.Do(vesselViewer(out.Vessel), "GET", "/agent/transcripts/restore"+query, "")
+		if dl.Header().Get(RestoreScopeHeader) != scope {
+			t.Errorf("fork download%s = %d %v, want scope %q", query, dl.Code, dl.Header(), scope)
+		}
 	}
 }

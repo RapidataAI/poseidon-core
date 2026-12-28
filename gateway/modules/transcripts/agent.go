@@ -21,9 +21,11 @@ const RestoreSessionHeader = "X-Poseidon-Restore-Session-Key"
 
 // RestoreScopeHeader is RestoreScopeVessel on a download of a whole snapshot, the caller's own or a one-chat
 // vessel's it forks, which it puts back in place; a download without it is one chat to fork.
+// RestoreScopeMessages is a text body instead: the agent's first prompt, built from the chat's recorded messages.
 const (
-	RestoreScopeHeader = "X-Poseidon-Restore-Scope"
-	RestoreScopeVessel = "vessel"
+	RestoreScopeHeader   = "X-Poseidon-Restore-Scope"
+	RestoreScopeVessel   = "vessel"
+	RestoreScopeMessages = "messages"
 )
 
 const (
@@ -39,6 +41,8 @@ type restoreMark struct {
 	Whole        bool   `json:"whole,omitempty"`
 	// ChatID is the forked chat, which a Whole fork's source must still host alone when it is downloaded.
 	ChatID string `json:"chatId,omitempty"`
+	// Messages restores ChatID from its recorded messages alone, where no snapshot holds its conversation.
+	Messages bool `json:"messages,omitempty"`
 }
 
 type agentAPI struct {
@@ -94,16 +98,22 @@ func (a *agentAPI) put(w http.ResponseWriter, r *http.Request) {
 
 // restore streams what the calling vessel unpacks on its first boot: its own snapshot whole, or else the
 // chat it was started to restore, cut down to that chat unless its mark is Whole; 204 when there is neither.
+// A chat whose snapshot is gone, or ?from=messages after the vessel failed to unpack it, comes as its messages.
 func (a *agentAPI) restore(w http.ResponseWriter, r *http.Request) {
 	caller, ok := callerVessel(w, r)
 	if !ok {
 		return
 	}
 	src, whole, err := a.restoreSource(r, caller.Vessel)
+	if err == nil && src.ChatID != "" && src.SourceVessel != caller.Vessel && r.URL.Query().Get("from") == "messages" {
+		src.Messages = true
+	}
 	switch {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "transcripts: read the restore", "vessel", caller.Vessel, "err", err)
 		moduleapi.WriteError(w, http.StatusInternalServerError, "internal", "failed to read the restore")
+	case src.Messages:
+		a.serveMessages(w, r, caller.Vessel, src.ChatID)
 	case src.SourceVessel == "":
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -140,11 +150,13 @@ func (a *agentAPI) restoreSource(r *http.Request, vessel string) (restoreMark, b
 		return restoreMark{}, false, err
 	}
 	mark, found, err := readMark(r, a.store, vessel)
-	if err != nil || !found {
-		return restoreMark{}, false, err
+	if err != nil || !found || mark.Messages {
+		return mark, false, err
 	}
+	// Without the snapshot it names, the chat can still come back from its messages.
+	asMessages := restoreMark{SourceVessel: mark.SourceVessel, ChatID: mark.ChatID, Messages: mark.ChatID != ""}
 	if _, err := a.store.Attrs(r.Context(), snapshotKey(mark.SourceVessel)); errors.Is(err, ErrNotFound) {
-		return restoreMark{}, false, nil
+		return asMessages, false, nil
 	} else if err != nil {
 		return restoreMark{}, false, err
 	}
@@ -156,10 +168,33 @@ func (a *agentAPI) restoreSource(r *http.Request, vessel string) (restoreMark, b
 		if !slices.Equal(ids, []string{mark.ChatID}) {
 			slog.WarnContext(r.Context(), "transcripts: a whole fork's source hosts another chat now",
 				"vessel", vessel, "from", mark.SourceVessel)
-			return restoreMark{}, false, nil
+			return asMessages, false, nil
 		}
 	}
 	return mark, mark.Whole, nil
+}
+
+// serveMessages answers with the salvage prompt of chat id, or 204 when it holds no message.
+func (a *agentAPI) serveMessages(w http.ResponseWriter, r *http.Request, vessel, chatID string) {
+	turns, err := readMessages(r.Context(), a.chats, chatID)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "transcripts: read the chat's messages", "vessel", vessel, "chat", chatID, "err", err)
+		moduleapi.WriteError(w, http.StatusInternalServerError, "internal", "failed to read the chat's messages")
+		return
+	}
+	if len(turns) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	title := ""
+	if chat, err := a.chats.Chat(r.Context(), chatID); err == nil {
+		title = chat.Title
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set(RestoreScopeHeader, RestoreScopeMessages)
+	_, _ = io.WriteString(w, salvagePrompt(title, turns))
+	slog.InfoContext(r.Context(), "transcripts: restore served as the chat's messages", "vessel", vessel, "chat", chatID,
+		"messages", len(turns))
 }
 
 func copySnapshot(open func() (io.ReadCloser, error), w io.Writer) error {

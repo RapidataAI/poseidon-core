@@ -85,28 +85,51 @@ restore_in_place() {
     log "restored this vessel's transcripts in place"
 }
 
+# stage_salvage_prompt makes the chat's recorded messages the agent's first prompt, unless one is staged.
+stage_salvage_prompt() {
+    [[ -s "$1" && ! -e "$DATA_DIR/.poseidon-initial-prompt" ]] || return 1
+    cp "$1" "$DATA_DIR/.poseidon-initial-prompt" && log "restored the chat from its recorded messages"
+}
+
+# restore_from_messages asks for the chat's messages after its own conversation would not unpack.
+restore_from_messages() {
+    local code
+    code="$("$API" "/agent/transcripts/restore?from=messages" -o "$1/messages" --max-time 300 \
+        -w '%{http_code}' 2>/dev/null)"
+    [[ "$code" == 200 ]] && stage_salvage_prompt "$1/messages"
+}
+
 # restore unpacks the snapshot the gateway names for this vessel: its own, put back in place, or
-# another vessel's chat, marked as the base session's fork source; nothing to restore is a 204.
+# another vessel's chat, marked as the base session's fork source, else that chat's recorded messages
+# as the first prompt; nothing to restore is a 204.
 restore() {
     api_ready || return 0
     local stage code key staged
     stage="$(mktemp -d "$DATA_DIR/.poseidon-restore.XXXXXX")" || return 0
     # shellcheck disable=SC2064 # expand now: $stage is local
     trap "rm -rf '$stage'" RETURN
-    code="$("$API" /agent/transcripts/restore -D "$stage/headers" -o "$stage/snapshot.tar.gz" \
+    code="$("$API" /agent/transcripts/restore -D "$stage/headers" -o "$stage/download" \
         --max-time 900 -w '%{http_code}' 2>/dev/null)"
     [[ "$code" == 200 ]] || { [[ "$code" == 204 || "$code" == 404 ]] || log "restore failed (HTTP ${code:-none})"; return 0; }
-    if [[ "$(sed -n 's/^x-poseidon-restore-scope: *//Ip' "$stage/headers" | tr -d '\r')" == vessel ]]; then
-        restore_in_place "$stage/snapshot.tar.gz"
-        return 0
-    fi
+    case "$(sed -n 's/^x-poseidon-restore-scope: *//Ip' "$stage/headers" | tr -d '\r')" in
+        vessel)
+            restore_in_place "$stage/download"
+            return 0
+            ;;
+        messages)
+            stage_salvage_prompt "$stage/download"
+            return 0
+            ;;
+    esac
     key="$(sed -n 's/^x-poseidon-restore-session-key: *//Ip' "$stage/headers" | tr -d '\r')"
-    if ! { mkdir "$stage/x" && tar -C "$stage/x" -xzf "$stage/snapshot.tar.gz"; }; then
+    if ! { mkdir "$stage/x" && tar -C "$stage/x" -xzf "$stage/download"; }; then
         log "restore: bad archive"
+        restore_from_messages "$stage"
         return 0
     fi
     if ! staged="$(run_harness_restore fork "$stage/x" "$key")"; then
         log "restore: harness ${POSEIDON_HARNESS:-} has no conversation for session '${key}'"
+        restore_from_messages "$stage"
         return 0
     fi
     log "restored ${staged:-the conversation} for the first launch"

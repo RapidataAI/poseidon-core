@@ -32,13 +32,14 @@ type SnapshotInfo struct {
 	Harness   string    `json:"harness"`
 }
 
-// StatusResponse is GET /api/transcripts/chats/{chat}. Restorable needs a snapshot that resumes or forks,
-// and its vessel gone when the viewer authored the chat; Pending is that wait (the author forks a live one in place).
+// StatusResponse is GET /api/transcripts/chats/{chat}. Restorable needs a snapshot that resumes or forks, or else
+// a recorded message (FromMessages); its author also waits (Pending) for its vessel to go or its session's deletion.
 type StatusResponse struct {
-	Snapshot   *SnapshotInfo `json:"snapshot"`
-	Agent      *ChatAgent    `json:"agent,omitempty"`
-	Restorable bool          `json:"restorable"`
-	Pending    bool          `json:"pending"`
+	Snapshot     *SnapshotInfo `json:"snapshot"`
+	Agent        *ChatAgent    `json:"agent,omitempty"`
+	Restorable   bool          `json:"restorable"`
+	Pending      bool          `json:"pending"`
+	FromMessages bool          `json:"fromMessages,omitempty"`
 }
 
 // salvage is what a restore of the chat would start, beside the status it reports.
@@ -46,12 +47,12 @@ type salvage struct {
 	StatusResponse
 	agent agentRecord
 	// recorded is an agent read from its record, not only the snapshot's harness.
-	recorded, resumable, forkable, whole bool
+	recorded, resumable, forkable, whole, fromMessages bool
 }
 
 const (
-	notRestorable = "this chat can't be restored: it needs a snapshot, and a harness that cannot fork one chat " +
-		"forks only a chat alone on its vessel; your own chat waits until its vessel is gone"
+	notRestorable = "this chat can't be restored: it holds no message to salvage it from; your own chat waits " +
+		"until it is deleted or its vessel is gone"
 )
 
 // RestoreResponse is POST /api/transcripts/chats/{chat}/restore: the new vessel and its chat.
@@ -61,7 +62,7 @@ type RestoreResponse struct {
 }
 
 // history opens the new chat on the old one's messages, then a note whose bold title links back.
-func history(chat moduleapi.ChatInfo, fork bool) *moduleapi.SpawnHistory {
+func history(chat moduleapi.ChatInfo, fork, fromMessages bool) *moduleapi.SpawnHistory {
 	title := strings.Map(func(r rune) rune {
 		if strings.ContainsRune("*`[]\n", r) {
 			return -1
@@ -75,8 +76,12 @@ func history(chat moduleapi.ChatInfo, fork bool) *moduleapi.SpawnHistory {
 	if fork {
 		verb = "Forked"
 	}
-	return &moduleapi.SpawnHistory{FromChatID: chat.ID,
-		Note:   verb + " from **" + title + "**. The agent remembers this conversation; its workspace starts empty.",
+	note := verb + " from **" + title + "**. The agent remembers this conversation; its workspace starts empty."
+	if fromMessages {
+		note = verb + " from **" + title + "**. Its agent's own record was lost, so the new agent read the messages " +
+			"above but not its tool calls or files; its workspace starts empty."
+	}
+	return &moduleapi.SpawnHistory{FromChatID: chat.ID, Note: note,
 		Action: moduleapi.ChatAction{Kind: actionRestored, URL: "/chat/" + chat.ID, Label: "Open the original chat"}}
 }
 
@@ -113,13 +118,12 @@ func (d *dashboardAPI) chat(w http.ResponseWriter, r *http.Request) (moduleapi.C
 }
 
 // state reads the chat's snapshot and agent, and whether its vessel still exists. A harness with ChatFiles takes
-// one chat out of any snapshot; another forks only a vessel's single chat, whose snapshot then goes whole.
+// one chat out of any snapshot; another forks only a vessel's single chat, whose snapshot then goes whole. A chat
+// no snapshot restores falls back to its recorded messages.
 func (d *dashboardAPI) state(ctx context.Context, viewer moduleapi.Viewer, chat moduleapi.ChatInfo) (salvage, error) {
 	obj, err := d.store.Attrs(ctx, snapshotKey(chat.Vessel))
-	if errors.Is(err, ErrNotFound) {
-		return salvage{}, nil
-	}
-	if err != nil {
+	snapped := err == nil
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return salvage{}, err
 	}
 	_, live, err := d.cluster.Vessel(ctx, chat.Vessel)
@@ -133,26 +137,43 @@ func (d *dashboardAPI) state(ctx context.Context, viewer moduleapi.Viewer, chat 
 	if !recorded {
 		rec = agentRecord{Harness: snapshotHarness(obj)}
 	}
-	harness, _ := d.agents.Harness(rec.Harness)
-	s := salvage{agent: rec, recorded: recorded, forkable: harness.ChatFiles != nil}
-	if !s.forkable {
-		ids, err := d.chats.VesselChats(ctx, chat.Vessel)
-		if err != nil {
+	s := salvage{agent: rec, recorded: recorded}
+	mine := authored(viewer, chat)
+	if snapped {
+		harness, _ := d.agents.Harness(rec.Harness)
+		s.forkable = harness.ChatFiles != nil
+		if !s.forkable {
+			ids, err := d.chats.VesselChats(ctx, chat.Vessel)
+			if err != nil {
+				return salvage{}, err
+			}
+			s.forkable = chat.SessionKey == "" && slices.Equal(ids, []string{chat.ID})
+			s.whole = s.forkable
+		}
+		// Core resumes only its owner's vessel, whose own chat a reassign moves to the new owner with it.
+		owner := chat.SessionKey == "" || viewer.UserID == obj.Metadata[metaOwner]
+		s.resumable = mine && !chat.Archived && owner
+	}
+	if !s.forkable && !s.resumable {
+		if s.fromMessages, err = hasMessages(ctx, d.chats, chat.ID); err != nil {
 			return salvage{}, err
 		}
-		s.forkable = chat.SessionKey == "" && slices.Equal(ids, []string{chat.ID})
-		s.whole = s.forkable
 	}
-	mine := authored(viewer, chat)
-	// Core resumes only its owner's vessel, whose own chat a reassign moves to the new owner with it.
-	owner := chat.SessionKey == "" || viewer.UserID == obj.Metadata[metaOwner]
-	s.resumable = mine && !chat.Archived && owner
-	agent := rec.forChat(chat.SessionKey)
+	can := s.forkable || s.resumable || s.fromMessages
+	// Deleting a chat beside others ends only its session, so its vessel may stay up for good.
+	ended := chat.Archived && chat.SessionKey != ""
+	waits := live && mine && !ended
 	s.StatusResponse = StatusResponse{
-		Snapshot:   &SnapshotInfo{UpdatedAt: obj.Updated, Size: obj.Size, Harness: rec.Harness},
-		Agent:      &agent,
-		Restorable: (!live || !mine) && (s.forkable || s.resumable),
-		Pending:    live && mine && (s.forkable || s.resumable),
+		Restorable:   !waits && can,
+		Pending:      waits && can,
+		FromMessages: s.fromMessages,
+	}
+	if snapped || recorded {
+		agent := rec.forChat(chat.SessionKey)
+		s.Agent = &agent
+	}
+	if snapped {
+		s.Snapshot = &SnapshotInfo{UpdatedAt: obj.Updated, Size: obj.Size, Harness: rec.Harness}
 	}
 	return s, nil
 }
@@ -215,12 +236,21 @@ func (d *dashboardAPI) restore(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !st.forkable {
-		moduleapi.WriteError(w, http.StatusConflict, "not_restorable", notRestorable)
-		return
+	if !st.forkable && !st.fromMessages {
+		// A resume core refused leaves the messages, which state did not ask for beside a resumable snapshot.
+		st.fromMessages, err = hasMessages(r.Context(), d.chats, chat.ID)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "transcripts: read the chat's messages", "chat", chat.ID, "err", err)
+			moduleapi.WriteError(w, http.StatusInternalServerError, "internal", "failed to read the chat's messages")
+			return
+		}
+		if !st.fromMessages {
+			moduleapi.WriteError(w, http.StatusConflict, "not_restorable", notRestorable)
+			return
+		}
 	}
 	mark, err := json.Marshal(restoreMark{SourceVessel: chat.Vessel, SessionKey: chat.SessionKey, Whole: st.whole,
-		ChatID: chat.ID})
+		ChatID: chat.ID, Messages: !st.forkable})
 	if err != nil {
 		moduleapi.WriteError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -233,7 +263,7 @@ func (d *dashboardAPI) restore(w http.ResponseWriter, r *http.Request) {
 	spawned, err := d.spawner.Spawn(r.Context(), moduleapi.SpawnRequest{
 		OwnerID: viewer.UserID, Title: title, Harness: agent.Harness, Model: agent.Model,
 		Effort: agent.Effort, Provider: st.agent.provider(d.agents),
-		Chat: &moduleapi.SpawnChat{Required: true, History: history(chat, !authored(viewer, chat))},
+		Chat: &moduleapi.SpawnChat{Required: true, History: history(chat, !authored(viewer, chat), !st.forkable)},
 	}, func(ctx context.Context, _ pgx.Tx, s moduleapi.Spawned) error {
 		_, err := d.store.Put(ctx, restoreKey(s.VesselName), bytes.NewReader(mark), nil)
 		return err
