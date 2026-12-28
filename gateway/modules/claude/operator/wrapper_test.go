@@ -183,3 +183,54 @@ func TestAForkNeverReplacesTheSessionsOwnConversation(t *testing.T) {
 		})
 	}
 }
+
+// A resumed claude that was killed leaves its conversation for the next launch; only a --continue that found none
+// starts a fresh one.
+func TestAKilledClaudeKeepsItsConversation(t *testing.T) {
+	wrapper, err := filepath.Abs("../image/libexec/poseidon-cli-claude.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const session = `d="$DATA_DIR/.poseidon-chat-stream.d/panes"; mkdir -p "$d"
+echo new > "$d/tmp"; mv "$d/tmp" "$d/$(printf %s "$POSEIDON_SESSION_KEY" | md5sum | cut -d' ' -f1)"; `
+	for _, c := range []struct {
+		name, claude string
+		want         int // launches
+	}{
+		{"killed after it resumed", session + "exit 137", 1},
+		{"killed while loading", "exit 137", 1},
+		{"failed after it resumed", session + "exit 1", 1},
+		{"nothing to continue", "exit 1", 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, body := range map[string]string{
+				"claude":               "#!/bin/bash\necho \"$*\" >> \"$DATA_DIR/launches\"\n" + c.claude + "\n",
+				"poseidon-launch-mark": "#!/bin/sh\n",
+				"poseidon-env.sh":      "",
+			} {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(root, ".poseidon-cli-initialized"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// A woken pane has the entry its last life left.
+			if out, err := exec.Command("env", "DATA_DIR="+root, "POSEIDON_SESSION_KEY=chat-1", "bash", "-c", session).CombinedOutput(); err != nil {
+				t.Fatalf("seed: %v\n%s", err, out)
+			}
+			cmd := exec.Command("bash", "-c", `PATH="$POSEIDON_BIN:$PATH" exec bash "$0" "$1"`, wrapper, root)
+			cmd.Env = append(os.Environ(), "HOME="+root, "DATA_DIR="+root, "POSEIDON_BIN="+root, "POSEIDON_SESSION_KEY=chat-1",
+				"POSEIDON_RUNTIME_DIR="+root)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("wrapper: %v\n%s", err, out)
+			}
+			raw, _ := os.ReadFile(filepath.Join(root, "launches"))
+			got := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if len(got) != c.want || !strings.Contains(got[0], "--continue") || len(got) == 2 && strings.Contains(got[1], "--continue") {
+				t.Errorf("launched %q, want %d, only the first with --continue", got, c.want)
+			}
+		})
+	}
+}

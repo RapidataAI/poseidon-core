@@ -106,6 +106,11 @@ cut_failed() {
             --data-binary @- --max-time 10 >/dev/null 2>&1 || true
 }
 
+# pane_binding changes each time a claude in this pane starts a conversation (poseidon-pane-register-hook.sh).
+pane_binding() {
+    stat -c '%i %y' "$DATA_DIR/.poseidon-chat-stream.d/panes/$(printf '%s' "${POSEIDON_SESSION_KEY:-}" | md5sum | cut -d' ' -f1)" 2>/dev/null
+}
+
 # launch_claude picks the startup mode and blocks until claude exits, returning
 # its status. Deliberately NOT exec'd: we must regain control when claude quits
 # so we can drop the user into a shell (below) rather than letting the tmux
@@ -161,10 +166,13 @@ launch_claude() {
         fi
     fi
     if [[ -f "${DATA_DIR:-/data}/.poseidon-cli-initialized" && ! -f "$PROMPT_FILE" ]]; then
-        # --continue can exit 1 immediately ("No conversation found to
-        # continue") when no resumable session exists yet. Fall through to a
-        # fresh REPL on that failure.
-        claude --dangerously-skip-permissions --model "$LAUNCH_MODEL" "${EFFORT_ARGS[@]}" --continue && return 0
+        # Only a --continue that found no conversation (exit 1, nothing started) falls through to a fresh REPL. One
+        # that was killed, even while loading, or failed later returns, so the next launch continues the chat.
+        local bound status
+        bound="$(pane_binding)"
+        claude --dangerously-skip-permissions --model "$LAUNCH_MODEL" "${EFFORT_ARGS[@]}" --continue
+        status=$?
+        [[ $status == 1 && "$(pane_binding)" == "$bound" ]] || return $status
     fi
     if [[ -f "$PROMPT_FILE" ]]; then
         PROMPT="$(cat "$PROMPT_FILE")"
