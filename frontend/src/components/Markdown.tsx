@@ -120,6 +120,9 @@ function MarkdownLink({ node, href, children, ...props }: React.AnchorHTMLAttrib
   const allowVisualization = useContext(VisualizationContext)
   const src = allowVisualization && props.title === 'Poseidon visualization' ? visualizationSource(href) : undefined
   if (src) return <Visualization key={src} src={src} label={linkText(children) || 'Visualization'} />
+  // react-markdown strips unsupported schemes (file://, javascript:, sidecar://) to "",
+  // which would otherwise render an <a href=""> that opens a duplicate dashboard tab.
+  if (!href) return <>{children}</>
   if (href && inRouter && /^\/(?!\/)/.test(href)) {
     return (
       <InLinkContext.Provider value>
