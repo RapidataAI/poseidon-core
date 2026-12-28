@@ -307,13 +307,10 @@ How a vessel pod runs, sleeps, wakes, is reached and stays alive. Read before to
 
 ## Reaching a session must never gate running one
 
-- **A raw TCP exposure's `TCPRoute` is its port reservation.** TCP names no host, so each exposure needs a public port of its own
-  from a small pool (`ingress.envoy.tcp`). The gateway takes it inside `/agent/expose` by creating `poseidon-tcp-<port>`
-  (`gateway/internal/agentapi/expose_tcp.go`): the create is atomic across replicas, and a full pool answers the caller at once. The port
-  is then copied to `spec.exposedPorts[].tcpPort`, and the operator only opens it on the vessel's Service. The route stays through
-  sleep, so a client with a saved address reaches nobody, never another vessel; deleting the vessel frees it by owner reference.
-  The pool has Envoy pods and an address of its own because browsers send a host's cookies to every port and a vessel holds the
-  key for `*.<vessel>.<baseDomain>`: on the dashboard's address it could collect sign-in cookies of its own SSO hosts.
+- **A raw TCP exposure has no proxy in front of it.** TCP names no host, so a shared address could tell vessels apart only by
+  port. Each vessel's pod already has an address of its own: a headless Service gives it a DNS name (external-dns) and a
+  NetworkPolicy opens the exposed ports to `vessel.tcp.from`, usually the VPN's router (`operator/internal/controller/exposure_tcp.go`).
+  The name sits outside `vessel.baseDomain`, whose hosts sign people in: browsers send a host's cookies to every port.
 - **Reaching a session must never gate running one.** Everything the exposure
   step builds — the browser terminal's host, the `spec.exposedPorts`
   subdomains, their wildcard cert — is a way to *reach* a pod; the way to *run*

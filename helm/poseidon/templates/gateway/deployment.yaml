@@ -203,11 +203,9 @@ spec:
             - name: SESSION_SCHEME
               value: http
             {{- end }}
-            {{- with include "poseidon.tcpHost" . }}
-            - name: SESSION_TCP_HOST
+            {{- with .Values.vessel.tcp.domain }}
+            - name: SESSION_TCP_DOMAIN
               value: {{ . | quote }}
-            - name: SESSION_TCP_PORTS
-              value: {{ printf "%d-%d" (int $.Values.ingress.envoy.tcp.firstPort) (int (add $.Values.ingress.envoy.tcp.firstPort $.Values.ingress.envoy.tcp.ports -1)) | quote }}
             {{- end }}
             - name: POSEIDON_VESSEL_EXPOSED_PORTS
               value: {{ .Values.vessel.exposedPorts | default list | toJson | quote }}

@@ -5,7 +5,7 @@ requires: exposures
 
 Public HTTPS subdomains route to ports in your pod, one `POSEIDON_EXPOSED_URL_<NAME>`
 env var each (`compgen -e | grep POSEIDON_EXPOSED_URL_`). More on any port via `POST /agent/expose`,
-raw TCP (a game server, a database) too where the deployment has it on: that URL is `tcp://`, never for a web page.
+raw TCP (a game server, a database) too where the deployment has it on.
 
 **Whenever you start an HTTP service the user might want to open**, bind it to
 the port of an `https://` one and give them the URL as a markdown link in the same

@@ -3,13 +3,13 @@ package server
 import (
 	"context"
 	"net/http"
+	"os"
 
 	"github.com/RapidataAI/poseidon-core/gateway/internal/access"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/agentapi"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/agents"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/chathub"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/chatstore"
-	"github.com/RapidataAI/poseidon-core/gateway/internal/db"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/extpoints"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/packs"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/productitems"
@@ -34,8 +34,6 @@ type agentDeps struct {
 	k8sClient         client.Client
 	namespace         string
 	sessionBaseDomain string
-	tcpPool           agentapi.TCPPool
-	database          *db.DB
 	sessionScheme     string
 	allowedNamespaces []string
 	router            *vessel.Router
@@ -115,10 +113,8 @@ func registerAgentRoutes(mux *routeMux, d agentDeps) *agentapi.SnapshotHandler {
 	mux.Handle("/agent/resize",
 		d.agentAuth.Middleware(d.notes.Wrap("/agent/resize", http.HandlerFunc(resizeHandler.HandleResize))))
 
-	exposeHandler := &agentapi.ExposeHandler{
-		Router: d.router, BaseDomain: d.sessionBaseDomain, Scheme: d.sessionScheme, TCP: d.tcpPool,
-		Lock: d.database.WithLock,
-	}
+	exposeHandler := &agentapi.ExposeHandler{Router: d.router, BaseDomain: d.sessionBaseDomain, Scheme: d.sessionScheme,
+		TCPDomain: os.Getenv("SESSION_TCP_DOMAIN")}
 	mux.Handle("/agent/expose",
 		d.agentAuth.Middleware(d.notes.Wrap("/agent/expose", http.HandlerFunc(exposeHandler.HandleExpose))))
 

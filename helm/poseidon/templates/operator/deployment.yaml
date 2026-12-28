@@ -74,9 +74,21 @@ spec:
             - name: SESSION_SCHEME
               value: http
             {{- end }}
-            {{- with include "poseidon.tcpHost" . }}
-            - name: SESSION_TCP_HOST
-              value: {{ . | quote }}
+            {{- with .Values.vessel.tcp }}
+            {{- if .domain }}
+            {{- $base := $.Values.vessel.baseDomain }}
+            {{- $http := eq (include "poseidon.sessionScheme" $) "http" }}
+            {{- if or (not .from) (not $.Values.ingress.enabled) (not $base) (not (or $.Values.vessel.sessionCertIssuer $http)) }}
+            {{- fail "vessel.tcp.domain needs vessel.tcp.from (who may connect) and session hosts: ingress.enabled, vessel.baseDomain and vessel.sessionCertIssuer" }}
+            {{- end }}
+            {{- if hasSuffix (printf ".%s" $base) (printf ".%s" .domain) }}
+            {{- fail (printf "vessel.tcp.domain %q must not be vessel.baseDomain or under it, whose names all lead to Envoy" .domain) }}
+            {{- end }}
+            - name: SESSION_TCP_DOMAIN
+              value: {{ .domain | quote }}
+            - name: SESSION_TCP_FROM
+              value: {{ .from | toJson | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.orgEnv.secretName }}
             - name: POSEIDON_ORG_ENV_SECRET

@@ -103,7 +103,7 @@ spec:
                 items:
                   description: |-
                     ExposedPort publishes a pod netns port on {name}.{vessel}.{baseDomain} behind a per-vessel wildcard cert,
-                    or with tcpPort as raw TCP on that port of the deployment's shared TCP host.
+                    or under protocol tcp as itself on the vessel's own address, {vessel}.{tcpDomain}:{port}.
                   properties:
                     name:
                       description: name is the subdomain label, e.g. "api" → api.{vessel}.{baseDomain}.
@@ -116,25 +116,25 @@ spec:
                       maximum: 65535
                       minimum: 1024
                       type: integer
+                    protocol:
+                      description: protocol is http (default) or tcp.
+                      enum:
+                      - http
+                      - tcp
+                      type: string
                     sso:
                       default: true
                       description: sso gates the subdomain behind gateway OIDC auth
                         (default true); set false for cross-origin XHR/CORS.
                       type: boolean
-                    tcpPort:
-                      description: tcpPort is the public port of a raw TCP exposure,
-                        reserved by the gateway; unset publishes over HTTP.
-                      format: int32
-                      maximum: 65535
-                      minimum: 1024
-                      type: integer
                   required:
                   - name
                   - port
                   type: object
                   x-kubernetes-validations:
                   - message: a TCP exposure cannot have sso
-                    rule: '!has(self.tcpPort) || (has(self.sso) && !self.sso)'
+                    rule: '!has(self.protocol) || self.protocol != ''tcp'' || (has(self.sso)
+                      && !self.sso)'
                 maxItems: 10
                 type: array
                 x-kubernetes-validations:

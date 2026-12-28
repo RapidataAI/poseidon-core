@@ -20,6 +20,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -31,6 +32,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/yaml"
 
 	"github.com/go-logr/logr"
 
@@ -209,6 +211,18 @@ func Main(o Options) int {
 		metricsServerOptions.KeyName = metricsCertKey
 	}
 
+	// Strict: a misspelled selector would decode as an empty one, which admits every pod.
+	var tcpFrom []networkingv1.NetworkPolicyPeer
+	if err := yaml.UnmarshalStrict([]byte(os.Getenv("SESSION_TCP_FROM")), &tcpFrom); err != nil {
+		setupLog.Error(err, "SESSION_TCP_FROM is not a list of NetworkPolicy peers")
+		return 1
+	}
+	// An empty "from" in a NetworkPolicy admits everyone.
+	if os.Getenv("SESSION_TCP_DOMAIN") != "" && len(tcpFrom) == 0 {
+		setupLog.Error(nil, "SESSION_TCP_DOMAIN needs SESSION_TCP_FROM: who may connect to vessels' TCP ports")
+		return 1
+	}
+
 	// Gateway mode reads Gateways and HTTPRoutes on every reconcile, so it serves unstructured reads from the cache.
 	sessionGatewayClass := os.Getenv("SESSION_GATEWAY_CLASS")
 	// The chart grants the operator only the sessions namespace (templates/operator/rbac.yaml);
@@ -358,7 +372,8 @@ func Main(o Options) int {
 			GatewayClassName:   sessionGatewayClass,
 			SessionGatewayName: os.Getenv("SESSION_GATEWAY_NAME"),
 			Scheme:             sessionScheme,
-			TCPHost:            os.Getenv("SESSION_TCP_HOST"),
+			TCPDomain:          os.Getenv("SESSION_TCP_DOMAIN"),
+			TCPFrom:            tcpFrom,
 		},
 		Pod: controller.VesselPodConfig{
 			Scheduling:          scheduling,

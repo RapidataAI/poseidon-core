@@ -474,6 +474,17 @@ vessel:
   # so change it deliberately. A vessel with an open PR (label
   # poseidon.codes/open-pr) is kept at least 14 days regardless.
   retentionDays: 14
+  # Raw TCP exposures (/agent/expose with protocol tcp): a game server or database answers on the vessel's own address,
+  # {vessel}.{domain}:{port}, with no proxy and no sign-in. Needs session hosts (ingress, baseDomain, sessionCertIssuer), pod
+  # addresses the callers can route to, a network plugin that enforces NetworkPolicy, and external-dns v0.22+ with its
+  # default annotation prefix, the service source and policy sync for the domain.
+  tcp:
+    # Outside vessel.baseDomain. Empty turns TCP exposures off and closes the open ones.
+    domain: ""
+    # NetworkPolicy peers that may connect, required with domain. For a VPN router's pods in another namespace:
+    #   - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: vpn}}
+    #     podSelector: {matchLabels: {app.kubernetes.io/name: vpn-router}}
+    from: []
   # A sleeping vessel wakes on the operator's current vessel and platform images (its /data stays);
   # false keeps every vessel on the images it was created with. Annotate one vessel
   # poseidon.codes/pin-platform: "true" to keep just that one.
@@ -695,26 +706,6 @@ ingress:
       # Fixed node port for the listener (80 under an http:// gateway.publicURL, else 443); 0 lets Kubernetes pick.
       # A kind cluster maps a host port to it with extraPortMappings.
       nodePort: 0
-    # Raw TCP exposures (/agent/expose with protocol tcp), on Envoy pods and an address of their own. No sign-in guards
-    # them: whoever reaches the address can connect, so keep it on a private network. Needs the Gateway API TCPRoute kind.
-    tcp:
-      enabled: false
-      # DNS name of that address. Required while enabled, and neither the dashboard host nor under vessel.baseDomain.
-      host: ""
-      # Public ports firstPort … firstPort+ports-1, one per exposure; a sleeping vessel keeps its own. A Gateway takes 64 at most.
-      firstPort: 20000
-      ports: 50
-      replicas: 2
-      resources:
-        requests:
-          cpu: 50m
-          memory: 128Mi
-        limits:
-          memory: 512Mi
-      service:
-        # LoadBalancer, NodePort or ClusterIP.
-        type: LoadBalancer
-        annotations: {}
     # Chat SSE and terminal WebSockets close only after an hour idle;
     # requestTimeout 0s lifts Envoy's 15s cap on a whole response, so a busy stream is never cut.
     clientTimeout:

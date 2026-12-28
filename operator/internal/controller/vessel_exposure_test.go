@@ -116,7 +116,6 @@ func TestExposureEnv(t *testing.T) {
 			BaseDomain:        "poseidon.example.com",
 			SessionCertIssuer: "ca-cluster-issuer",
 			GatewayClassName:  "poseidon-envoy",
-			TCPHost:           "tcp.example.com",
 		},
 	}
 	vessel := &poseidonv1alpha1.Vessel{}
@@ -124,13 +123,9 @@ func TestExposureEnv(t *testing.T) {
 	vessel.Spec.ExposedPorts = []poseidonv1alpha1.ExposedPort{
 		{Name: "api", Port: 5000},
 		{Name: "app", Port: 3001},
-		{Name: "mc", Port: 25565, TCPPort: 20007},
 	}
 
 	env := enabled.exposureEnv(vessel)
-	if want := (corev1.EnvVar{Name: "POSEIDON_EXPOSED_URL_MC", Value: "tcp://tcp.example.com:20007"}); !slices.Contains(env, want) {
-		t.Errorf("env = %v, want %v among them", env, want)
-	}
 
 	var (
 		baseURL, apiURL, appURL, viteHosts string
@@ -196,28 +191,23 @@ func TestExposureEnvDisabled(t *testing.T) {
 }
 
 func TestExposureServicePorts(t *testing.T) {
-	exposure := ExposureSettings{BaseDomain: "poseidon.example.com", SessionCertIssuer: "ca-cluster-issuer", GatewayClassName: "poseidon-envoy"}
+	r := &VesselReconciler{Exposure: ExposureSettings{BaseDomain: "poseidon.example.com", SessionCertIssuer: "ca-cluster-issuer", GatewayClassName: "poseidon-envoy"}}
 	tests := []struct {
 		name  string
-		tcp   string
 		ports []poseidonv1alpha1.ExposedPort
 		want  []int32
 	}{
-		{"distinct ports", "", []poseidonv1alpha1.ExposedPort{{Name: "api", Port: 5000}, {Name: "recording", Port: 8930}},
+		{"distinct ports", []poseidonv1alpha1.ExposedPort{{Name: "api", Port: 5000}, {Name: "recording", Port: 8930}},
 			[]int32{5000, 8930}},
-		{"second name on a port is dropped", "", []poseidonv1alpha1.ExposedPort{{Name: "dash", Port: 5000}, {Name: "api", Port: 5000}},
+		{"second name on a port is dropped", []poseidonv1alpha1.ExposedPort{{Name: "dash", Port: 5000}, {Name: "api", Port: 5000}},
 			[]int32{5000}},
-		{"an exposure named like the Service's own port", "", []poseidonv1alpha1.ExposedPort{{Name: "http", Port: 8080}}, []int32{8080}},
-		{"a TCP port opens its pod port", "tcp.example.com", []poseidonv1alpha1.ExposedPort{{Name: "mc", Port: 25565, TCPPort: 20007}},
-			[]int32{25565}},
-		{"a TCP port needs a TCP host", "", []poseidonv1alpha1.ExposedPort{{Name: "api", Port: 5000}, {Name: "mc", Port: 25565, TCPPort: 20007}},
+		{"TCP bypasses the Service", []poseidonv1alpha1.ExposedPort{{Name: "api", Port: 5000}, {Name: "mc", Port: 25565, Protocol: "tcp"}},
 			[]int32{5000}},
+		{"an exposure named like the Service's own port", []poseidonv1alpha1.ExposedPort{{Name: "http", Port: 8080}}, []int32{8080}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			vessel := &poseidonv1alpha1.Vessel{Spec: poseidonv1alpha1.VesselSpec{ExposedPorts: tt.ports}}
-			exposure.TCPHost = tt.tcp
-			r := &VesselReconciler{Exposure: exposure}
 			var got []int32
 			for _, p := range r.exposureServicePorts(vessel) {
 				if p.Name == webServicePortName {

@@ -1,8 +1,6 @@
 package agentapi
 
 import (
-	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -28,31 +24,24 @@ import (
 var exposeNamePattern = regexp.MustCompile(`^[a-z]([-a-z0-9]{0,14}[a-z0-9])?$`)
 
 // ExposeHandler lets an agent publish a port of its own pod on
-// https://{name}.{vessel}.{baseDomain}, or as raw TCP on a port of the TCP pool, or withdraw one, by patching
-// its own spec.exposedPorts; the operator reconciles the Service port and the HTTP route.
+// https://{name}.{vessel}.{baseDomain}, or as raw TCP on {vessel}.{tcpDomain}:{port}, or withdraw one, by patching its own
+// spec.exposedPorts; the operator reconciles the Service port and the HTTP route.
 type ExposeHandler struct {
 	Router     *vessel.Router
 	BaseDomain string
 	// Scheme is the vessel hosts' scheme (hostutil.SessionScheme); empty is https.
 	Scheme string
-	// TCP is where raw TCP exposures are served; the zero value refuses them.
-	TCP TCPPool
-	// Lock runs fn while no other replica holds key: a vessel's exposures change one call at a time.
-	Lock func(ctx context.Context, key string, fn func(context.Context) error) error
+	// TCPDomain is the operator's SESSION_TCP_DOMAIN; empty refuses protocol tcp.
+	TCPDomain string
 }
-
-// Exposure protocols; an empty one is HTTP.
-const (
-	protocolHTTP = "http"
-	protocolTCP  = "tcp"
-)
 
 // ExposeRequest names the subdomain label and the pod port behind it. SSO
 // defaults to on; APIs called cross-origin need it off, and raw TCP cannot have it.
 type ExposeRequest struct {
-	Name     string `json:"name"`
-	Port     int32  `json:"port"`
-	SSO      *bool  `json:"sso,omitempty"`
+	Name string `json:"name"`
+	Port int32  `json:"port"`
+	SSO  *bool  `json:"sso,omitempty"`
+	// Protocol is http (default) or tcp.
 	Protocol string `json:"protocol,omitempty"`
 }
 
@@ -68,7 +57,6 @@ type ExposeResponse struct {
 var (
 	errExposeFull    = fmt.Errorf("at most %d exposures per vessel", vesselspec.MaxExposedPorts)
 	errExposeMissing = errors.New("no such exposure")
-	errTCPOff        = errors.New("that name is a TCP exposure and TCP is off here (ingress.envoy.tcp): use another name")
 )
 
 // HandleExpose implements POST /agent/expose (add or re-point) and
@@ -81,8 +69,8 @@ func (h *ExposeHandler) HandleExpose(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var (
-		resp ExposeResponse
-		want *poseidonv1alpha1.ExposedPort
+		resp   ExposeResponse
+		mutate func(ports []poseidonv1alpha1.ExposedPort) ([]poseidonv1alpha1.ExposedPort, error)
 	)
 	switch r.Method {
 	case http.MethodPost:
@@ -95,15 +83,21 @@ func (h *ExposeHandler) HandleExpose(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, msg, http.StatusBadRequest)
 			return
 		}
-		want = &poseidonv1alpha1.ExposedPort{Name: req.Name, Port: req.Port, SSO: req.SSO}
-		if req.Protocol == protocolTCP {
+		want := poseidonv1alpha1.ExposedPort{Name: req.Name, Port: req.Port, SSO: req.SSO, Protocol: req.Protocol}
+		if want.TCP() {
 			want.SSO = new(bool)
 		}
-		resp = ExposeResponse{Name: req.Name, Port: req.Port, SSO: want.SSOEnabled()}
-		if !h.apply(w, r, v, req.Name, want, req.Protocol == protocolTCP) {
-			return
+		resp = ExposeResponse{Name: req.Name, Port: req.Port, SSO: want.SSOEnabled(), URL: h.url(v.Name, want)}
+		mutate = func(ports []poseidonv1alpha1.ExposedPort) ([]poseidonv1alpha1.ExposedPort, error) {
+			if i := slices.IndexFunc(ports, func(p poseidonv1alpha1.ExposedPort) bool { return p.Name == req.Name }); i >= 0 {
+				ports[i] = want
+				return ports, nil
+			}
+			if len(ports) >= vesselspec.MaxExposedPorts {
+				return nil, errExposeFull
+			}
+			return append(ports, want), nil
 		}
-		resp.URL = h.url(v.Name, *want)
 	case http.MethodDelete:
 		name := strings.TrimSpace(r.URL.Query().Get("name"))
 		if name == "" || slices.Contains(poseidonv1alpha1.ReservedExposureNames(), name) {
@@ -111,104 +105,52 @@ func (h *ExposeHandler) HandleExpose(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp = ExposeResponse{Name: name, Removed: true}
-		if !h.apply(w, r, v, name, nil, false) {
-			return
+		mutate = func(ports []poseidonv1alpha1.ExposedPort) ([]poseidonv1alpha1.ExposedPort, error) {
+			i := slices.IndexFunc(ports, func(p poseidonv1alpha1.ExposedPort) bool { return p.Name == name })
+			if i < 0 {
+				return nil, errExposeMissing
+			}
+			return slices.Delete(ports, i, i+1), nil
 		}
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-// apply makes want v's exposure called name, nil withdrawing it, and answers the request itself when it fails.
-func (h *ExposeHandler) apply(w http.ResponseWriter, r *http.Request, v *poseidonv1alpha1.Vessel, name string,
-	want *poseidonv1alpha1.ExposedPort, tcp bool) bool {
-	// Detached: a caller that hangs up must not leave a port reserved for an exposure that never landed.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
-	defer cancel()
-	change := func(ctx context.Context) error { return h.patch(ctx, v, name, want) }
-	if h.TCP.Host != "" {
-		change = func(ctx context.Context) error {
-			return h.Lock(ctx, "expose:"+v.Namespace+"/"+v.Name, func(ctx context.Context) error {
-				return h.changeWithTCP(ctx, v, name, want, tcp)
-			})
-		}
-	}
-	err := change(ctx)
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, errExposeFull), errors.Is(err, errTCPFull):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, errExposeMissing):
-		http.Error(w, fmt.Sprintf("%s: %q", err, name), http.StatusNotFound)
-	case apierrors.IsInvalid(err):
-		http.Error(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, errTCPOff):
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-	case meta.IsNoMatchError(err):
-		http.Error(w, "TCP exposures need the Gateway API TCPRoute kind, which this cluster does not serve", http.StatusServiceUnavailable)
-	default:
-		slog.WarnContext(ctx, "expose: apply failed", "vessel", v.Name, "exposure", name, "err", err)
-		http.Error(w, "failed to apply exposure; send the call again", http.StatusInternalServerError)
-	}
-	return false
-}
-
-// changeWithTCP reports a settle failure over any other: a route still open must not hide behind a 404 or 409.
-func (h *ExposeHandler) changeWithTCP(ctx context.Context, v *poseidonv1alpha1.Vessel, name string,
-	want *poseidonv1alpha1.ExposedPort, tcp bool) error {
-	ports := tcpPorts{k8s: h.Router.K8s, pool: h.TCP}
-	var err error
-	if tcp {
-		want.TCPPort, err = ports.reserve(ctx, v, name, want.Port)
-		if errors.Is(err, errTCPFull) {
-			// The port a failed withdrawal left behind may be the one that is missing.
-			if err := ports.settle(ctx, v); err != nil {
-				return err
-			}
-			want.TCPPort, err = ports.reserve(ctx, v, name, want.Port)
-		}
-	}
-	if err == nil {
-		err = h.patch(ctx, v, name, want)
-	}
-	return cmp.Or(ports.settle(ctx, v), err)
-}
-
-func (h *ExposeHandler) patch(ctx context.Context, v *poseidonv1alpha1.Vessel, name string, want *poseidonv1alpha1.ExposedPort) error {
-	// A JSON merge patch replaces the whole list, and the operator moves module exposures in it on wake.
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	// A JSON merge patch replaces the whole list, so two concurrent calls must not both win.
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var cur poseidonv1alpha1.Vessel
-		if err := h.Router.K8s.Get(ctx, client.ObjectKeyFromObject(v), &cur); err != nil {
+		if err := h.Router.K8s.Get(r.Context(), client.ObjectKeyFromObject(v), &cur); err != nil {
 			return err
 		}
 		patched := cur.DeepCopy()
-		ports := patched.Spec.ExposedPorts
-		i := slices.IndexFunc(ports, func(p poseidonv1alpha1.ExposedPort) bool { return p.Name == name })
-		switch {
-		case i >= 0 && ports[i].TCP() && h.TCP.Host == "":
-			// This replica cannot close the route, and the port may lead to something that is about to be behind SSO.
-			return errTCPOff
-		case want == nil && i < 0:
-			return errExposeMissing
-		case want == nil:
-			ports = slices.Delete(ports, i, i+1)
-		case i >= 0:
-			ports[i] = *want
-		case len(ports) >= vesselspec.MaxExposedPorts:
-			return errExposeFull
-		default:
-			ports = append(ports, *want)
+		ports, err := mutate(slices.Clone(cur.Spec.ExposedPorts))
+		if err != nil {
+			return err
 		}
 		patched.Spec.ExposedPorts = ports
-		// Strict: an older CRD would drop tcpPort in silence and publish the port over HTTP without SSO.
-		return h.Router.K8s.Patch(ctx, patched, client.MergeFromWithOptions(&cur, client.MergeFromWithOptimisticLock{}),
+		return h.Router.K8s.Patch(r.Context(), patched, client.MergeFromWithOptions(&cur, client.MergeFromWithOptimisticLock{}),
+			// Strict: an older CRD would drop protocol in silence and publish the port over HTTP without SSO.
 			client.FieldValidation(metav1.FieldValidationStrict))
 	})
+	switch {
+	case errors.Is(err, errExposeFull):
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	case errors.Is(err, errExposeMissing):
+		http.Error(w, fmt.Sprintf("%s: %q", err, resp.Name), http.StatusNotFound)
+		return
+	case apierrors.IsInvalid(err):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	case err != nil:
+		slog.WarnContext(r.Context(), "expose: patch vessel failed", "vessel", v.Name, "err", err)
+		http.Error(w, "failed to apply exposure", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (h *ExposeHandler) validate(req ExposeRequest) string {
@@ -219,13 +161,13 @@ func (h *ExposeHandler) validate(req ExposeRequest) string {
 		return err.Error()
 	}
 	switch req.Protocol {
-	case "", protocolHTTP:
-	case protocolTCP:
-		if h.TCP.Host == "" {
-			return "this deployment has no TCP exposures (ingress.envoy.tcp)"
+	case "", poseidonv1alpha1.ProtocolHTTP:
+	case poseidonv1alpha1.ProtocolTCP:
+		if h.TCPDomain == "" {
+			return "this deployment has no TCP exposures (vessel.tcp)"
 		}
 		if req.SSO != nil && *req.SSO {
-			return "a TCP exposure cannot have sso: anyone who reaches the address can connect"
+			return "a TCP exposure cannot have sso: nothing checks who connects"
 		}
 	default:
 		return fmt.Sprintf("protocol %q is neither http nor tcp", req.Protocol)
@@ -235,7 +177,7 @@ func (h *ExposeHandler) validate(req ExposeRequest) string {
 
 func (h *ExposeHandler) url(vesselName string, p poseidonv1alpha1.ExposedPort) string {
 	if p.TCP() {
-		return hostutil.TCPURL(h.TCP.Host, p.TCPPort)
+		return hostutil.TCPURL(vesselName, h.TCPDomain, p.Port)
 	}
 	if h.BaseDomain == "" {
 		return ""

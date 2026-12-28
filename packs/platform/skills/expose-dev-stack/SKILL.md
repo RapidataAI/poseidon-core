@@ -42,25 +42,24 @@ backend, use whatever your org pack provides for that instead.
 `POSEIDON_EXPOSED_URL_CODE`, when set, is a web editor over `/data/workspace`: give it to a user who wants to read
 or edit the files themselves.
 
-## Anything that is not HTTP: a raw TCP port
+## Anything that is not HTTP: raw TCP
 
-For a game server, a database, SSH or a proxy, add `"protocol":"tcp"`. The answer's `url` is `tcp://<host>:<port>`, and
-the person points their normal client at that host and port. No tunnel or websocat is needed.
+For a game server, a database or SSH, add `"protocol":"tcp"`. The person points their normal client at your vessel's own
+address, on the port the server really uses; the answer's `url` holds both, as `tcp://<vessel>.<domain>:<port>`.
 
 ```bash
 poseidon-api /agent/expose -X POST -H "Content-Type: application/json" \
   -d '{"name":"mc","port":25565,"protocol":"tcp"}' | jq -r .url
 ```
 
-- **Nothing checks who connects.** Anyone who reaches the address can, other vessels included. Serve only something
-  with its own login or fine to share, and say so when you hand it over.
-- **Never serve a web page this way.** All TCP ports share one host, so a browser sends its cookies to every vessel's port.
-- **Listen on `0.0.0.0`,** not `127.0.0.1`, on port 1024 or above. SSH needs a port of its own, such as 2222.
+- **Hand it over once the name leads to this pod,** usually within two minutes, and check again after each wake:
+  `timeout 300 sh -c 'until getent hosts <vessel>.<domain> | grep -qw "$(hostname -i)"; do sleep 15; done'`. You cannot
+  connect to that address yourself, so test the server on `localhost`.
+- **Nothing checks who connects.** Serve only something with its own login or fine to share, and say so.
+- **Listen on `0.0.0.0`,** not `127.0.0.1`, on port 1024 or above.
 - **An open connection does not keep the vessel awake,** and connecting does not wake it. For a play session, run the
-  keepalive loop below. The port stays yours through sleep, but you must start the server again.
-- **An open port proves nothing.** The proxy accepts and then closes when your server is down, so test with a real client.
-- **Withdraw it when done.** The ports are few and shared by everyone. A `409` says whether they are all taken or this
-  vessel is at its own limit, and a `400` naming `ingress.envoy.tcp` means this deployment has none.
+  keepalive loop below. After a wake, start the server again; the address stays the same.
+- A `400` naming `vessel.tcp` means this deployment has none.
 
 ## Move Next's cache off `/data` first
 

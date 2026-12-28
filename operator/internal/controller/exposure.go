@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -46,16 +47,9 @@ type exposureSettings struct {
 	SessionGatewayName string
 	// Scheme is SESSION_SCHEME: empty or https, or http for a localhost BaseDomain (no certs at all).
 	Scheme string
-	// TCPHost is where raw TCP exposures answer, each on its own port; empty turns them off.
-	TCPHost string
-}
-
-// published are the ports this deployment can serve. Only the HTTP ones get a certificate and routes from the
-// operator: the gateway writes a TCP exposure's route when it reserves the port (agentapi.tcpPorts).
-func (s exposureSettings) published(ports []poseidonv1alpha1.ExposedPort) []poseidonv1alpha1.ExposedPort {
-	return slices.DeleteFunc(slices.Clone(ports), func(p poseidonv1alpha1.ExposedPort) bool {
-		return p.TCP() && s.TCPHost == "" || !p.TCP() && !s.configured()
-	})
+	// TCPDomain puts raw TCP exposures on {vessel}.{TCPDomain}, open to TCPFrom alone (exposure_tcp.go); empty turns them off.
+	TCPDomain string
+	TCPFrom   []networkingv1.NetworkPolicyPeer
 }
 
 func httpPorts(ports []poseidonv1alpha1.ExposedPort) []poseidonv1alpha1.ExposedPort {
@@ -87,9 +81,13 @@ func (s exposureSettings) enabled(ports []poseidonv1alpha1.ExposedPort) bool {
 	return len(httpPorts(ports)) > 0 && s.configured()
 }
 
+// url is "" for a TCP exposure while TCP is off.
 func (s exposureSettings) url(ownerName string, p poseidonv1alpha1.ExposedPort) string {
+	if p.TCP() && s.TCPDomain == "" {
+		return ""
+	}
 	if p.TCP() {
-		return hostutil.TCPURL(s.TCPHost, p.TCPPort)
+		return hostutil.TCPURL(ownerName, s.TCPDomain, p.Port)
 	}
 	return s.scheme() + "://" + s.host(ownerName, p.Name)
 }
@@ -100,40 +98,42 @@ func (s exposureSettings) host(ownerName, exposureName string) string {
 
 // DesiredURLs maps exposure names to canonical origin URLs (no trailing slash).
 func (s exposureSettings) DesiredURLs(ownerName string, ports []poseidonv1alpha1.ExposedPort) map[string]string {
-	ports = s.published(ports)
-	if len(ports) == 0 {
+	if !s.configured() || len(ports) == 0 {
 		return nil
 	}
 	urls := make(map[string]string, len(ports))
 	for _, p := range ports {
-		urls[p.Name] = s.url(ownerName, p)
+		if url := s.url(ownerName, p); url != "" {
+			urls[p.Name] = url
+		}
 	}
 	return urls
 }
 
 // Env emits POSEIDON_EXPOSED_URL_<NAME> and POSEIDON_EXPOSED_BASE_URL without trailing slashes
-// (consumers append paths; trailing slashes break OIDC issuers and path matching), plus Vite allowed hosts. The
-// base alone tells poseidon-init that the vessel can expose ports, so a vessel that may take a TCP one gets it.
+// (consumers append paths; trailing slashes break OIDC issuers and path matching), plus Vite allowed hosts.
 func (s exposureSettings) Env(ownerName string, ports []poseidonv1alpha1.ExposedPort) []corev1.EnvVar {
-	ports = s.published(ports)
-	if len(ports) == 0 && s.TCPHost == "" {
+	// The base alone tells poseidon-init that the vessel can expose ports, a TCP one included.
+	if !s.configured() || len(ports) == 0 && s.TCPDomain == "" {
 		return nil
 	}
 	env := make([]corev1.EnvVar, 0, len(ports)+2)
-	if s.configured() {
-		env = append(env, corev1.EnvVar{
-			Name:  "POSEIDON_EXPOSED_BASE_URL",
-			Value: s.scheme() + "://" + s.BaseDomain,
-		}, corev1.EnvVar{
-			Name:  "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS",
-			Value: "." + s.BaseDomain,
-		})
-	}
+	env = append(env, corev1.EnvVar{
+		Name:  "POSEIDON_EXPOSED_BASE_URL",
+		Value: s.scheme() + "://" + s.BaseDomain,
+	}, corev1.EnvVar{
+		Name:  "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS",
+		Value: "." + s.BaseDomain,
+	})
 	for _, p := range ports {
+		url := s.url(ownerName, p)
+		if url == "" {
+			continue
+		}
 		suffix := strings.ToUpper(strings.ReplaceAll(p.Name, "-", "_"))
 		env = append(env, corev1.EnvVar{
 			Name:  "POSEIDON_EXPOSED_URL_" + suffix,
-			Value: s.url(ownerName, p),
+			Value: url,
 		})
 	}
 	return env
@@ -141,10 +141,10 @@ func (s exposureSettings) Env(ownerName string, ports []poseidonv1alpha1.Exposed
 
 // ServicePorts returns one ServicePort per distinct port number (duplicate numbers make a Service invalid).
 func (s exposureSettings) ServicePorts(ports []poseidonv1alpha1.ExposedPort) []corev1.ServicePort {
-	ports = s.published(ports)
-	if len(ports) == 0 {
+	if !s.enabled(ports) {
 		return nil
 	}
+	ports = httpPorts(ports)
 	out := make([]corev1.ServicePort, 0, len(ports))
 	seen := make(map[int32]bool, len(ports))
 	for _, p := range ports {
@@ -307,7 +307,7 @@ var exposuresOffLogged sync.Once
 
 func (r *VesselReconciler) reconcileExposures(ctx context.Context, vessel *poseidonv1alpha1.Vessel) error {
 	if !r.Exposure.configured() {
-		if len(httpPorts(vessel.Spec.ExposedPorts)) > 0 {
+		if len(vessel.Spec.ExposedPorts) > 0 {
 			exposuresOffLogged.Do(func() {
 				logf.FromContext(ctx).Info("vessels request exposedPorts but operator has no BaseDomain/SessionCertIssuer/GatewayClassName; skipping exposures",
 					"vessel", vessel.Name)

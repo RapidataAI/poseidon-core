@@ -210,9 +210,10 @@ func describeExpose(c ActionCall) (string, chatstore.MsgAction, bool) {
 		return fmt.Sprintf("Stopped serving **%s** from this session.", resp.Name),
 			chatstore.MsgAction{Kind: chatstore.ActionPortUnexpose, Ref: resp.Name}, true
 	}
-	if address, ok := strings.CutPrefix(resp.URL, "tcp://"); ok {
-		return fmt.Sprintf("Serving port %d as **%s** on `%s` over TCP, without sign-in.", resp.Port, resp.Name, address),
-			chatstore.MsgAction{Kind: chatstore.ActionPortExpose, Ref: fmt.Sprintf("%s:%d:%s", resp.Name, resp.Port, address)}, true
+	if strings.HasPrefix(resp.URL, "tcp://") {
+		// No address: its DNS name takes a minute, and the agent hands it over once it resolves.
+		return fmt.Sprintf("Opening port %d as **%s** over TCP, without sign-in.", resp.Port, resp.Name),
+			chatstore.MsgAction{Kind: chatstore.ActionPortExpose, Ref: fmt.Sprintf("%s:%d", resp.Name, resp.Port)}, true
 	}
 	gate := "behind SSO"
 	if !resp.SSO {
