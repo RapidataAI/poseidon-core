@@ -224,8 +224,8 @@ type ModuleImage struct {
 }
 
 // ExposedPort publishes a pod netns port on {name}.{vessel}.{baseDomain} behind a per-vessel wildcard cert,
-// or with tcpPort as raw TCP on that port of the deployment's shared TCP host.
-// +kubebuilder:validation:XValidation:rule="!has(self.tcpPort) || (has(self.sso) && !self.sso)",message="a TCP exposure cannot have sso"
+// or under protocol tcp as itself on the vessel's own address, {vessel}.{tcpDomain}:{port}.
+// +kubebuilder:validation:XValidation:rule="!has(self.protocol) || self.protocol != 'tcp' || (has(self.sso) && !self.sso)",message="a TCP exposure cannot have sso"
 type ExposedPort struct {
 	// name is the subdomain label, e.g. "api" → api.{vessel}.{baseDomain}.
 	// +required
@@ -243,15 +243,20 @@ type ExposedPort struct {
 	// +kubebuilder:default=true
 	SSO *bool `json:"sso,omitempty"`
 
-	// tcpPort is the public port of a raw TCP exposure, reserved by the gateway; unset publishes over HTTP.
+	// protocol is http (default) or tcp.
 	// +optional
-	// +kubebuilder:validation:Minimum=1024
-	// +kubebuilder:validation:Maximum=65535
-	TCPPort int32 `json:"tcpPort,omitempty"`
+	// +kubebuilder:validation:Enum=http;tcp
+	Protocol string `json:"protocol,omitempty"`
 }
 
-// TCP reports whether the port is published as raw TCP instead of HTTP.
-func (e ExposedPort) TCP() bool { return e.TCPPort != 0 }
+// Exposure protocols; an empty one is HTTP.
+const (
+	ProtocolHTTP = "http"
+	ProtocolTCP  = "tcp"
+)
+
+// TCP reports whether the port is reached directly instead of through an HTTP route.
+func (e ExposedPort) TCP() bool { return e.Protocol == ProtocolTCP }
 
 // SSOEnabled reports whether the exposure requires gateway OIDC auth (default true).
 func (e ExposedPort) SSOEnabled() bool {

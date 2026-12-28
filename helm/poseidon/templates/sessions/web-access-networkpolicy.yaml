@@ -1,6 +1,6 @@
 {{- /*
 Only the gateway, the Envoy session proxy (auth gated) and sessions.networkPolicy.ingressFrom may connect to a
-session pod, so one vessel cannot reach another's exposed ports past SSO.
+session pod, so one vessel cannot reach another's exposed ports past SSO. The operator opens raw TCP exposures to vessel.tcp.from.
 */}}
 {{- range include "poseidon.sessionNamespaces" . | fromJsonArray }}
 ---

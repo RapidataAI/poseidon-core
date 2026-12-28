@@ -4,7 +4,19 @@ shared Gateway and every per-vessel Gateway on one Envoy fleet behind one Servic
 */}}
 {{- if .Values.ingress.enabled }}
 {{- $envoy := .Values.ingress.envoy }}
-{{ include "poseidon.envoyClass" (dict "root" . "name" $envoy.gatewayClassName) }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: {{ $envoy.gatewayClassName }}
+  labels:
+    {{- include "poseidon.labels" . | nindent 4 }}
+spec:
+  controllerName: {{ $envoy.controllerName }}
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: {{ $envoy.gatewayClassName }}
+    namespace: {{ include "poseidon.namespace" . }}
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: EnvoyProxy
@@ -65,7 +77,28 @@ spec:
             {{- end }}
   {{- end }}
   {{- end }}
-  {{- include "poseidon.envoyProvider" (dict "root" . "fleet" $envoy) | nindent 2 }}
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: {{ $envoy.replicas }}
+        {{- with include "poseidon.podLabels" . }}
+        pod:
+          labels:
+            {{- . | nindent 12 }}
+        {{- end }}
+        container:
+          resources:
+            {{- toYaml $envoy.resources | nindent 12 }}
+      envoyService:
+        type: {{ $envoy.service.type }}
+        {{- with $envoy.service.loadBalancerIP }}
+        loadBalancerIP: {{ . | quote }}
+        {{- end }}
+        {{- with $envoy.service.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         {{- if and $envoy.service.nodePort (ne $envoy.service.type "ClusterIP") }}
         patch:
           type: StrategicMerge

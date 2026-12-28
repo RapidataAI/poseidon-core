@@ -30,6 +30,7 @@ error names.
 | `gateway.github.*`, `credentials.githubToken`, `credentials.externalSecret.githubTokenRemoteKey` | the github module: `modules.github.env`/`envFrom`, and `vcs.*` |
 | `gateway.cli.githubLogins`, `vcs.logins`, `vcs.provider`, `gateway.authz.recognizedUsers`, `gateway.requireRecognizedUser` | none: people link their accounts in Settings › You |
 | `vcs.org`, `vcs.orgs` | `vcs.defaultNamespace`, `vcs.allowedNamespaces` |
+| `ingress.envoy.tcp.*` | `vessel.tcp.{domain,from}`: vessels answer on their own address, so the port pool and its Envoy are gone. Withdraw TCP exposures first, set `vessel.tcp` once this release runs, then publish them again |
 | `vesselSsh.*` | none: reach a host through its own per-person access |
 | `vessel.kubeContexts` | none: run the same `gcloud container clusters get-credentials` steps from an org image script in `/opt/org/init.d/`, which runs after the org env Secret and the CA bundle load; pass the list through `vessel.extraEnv`. `sessions.networkPolicy.blockMetadataServer: false` is still what lets gcloud reach Workload Identity |
 | `modules.write-runs.credentials.gcsWrite.buckets` | `modules.write-runs.env`: `{name: POSEIDON_RUN_GCS_WRITE_BUCKETS, value: "<bucket>=<service account>,…"}` |

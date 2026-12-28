@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -156,73 +155,41 @@ func TestTheChartRendersEnvoyGateway(t *testing.T) {
 	}
 }
 
-// The TCP pool is the contract between the Gateway's listeners, the gateway's port range and its TCPRoute rights.
-func TestTheChartRendersTheTCPPool(t *testing.T) {
+// vessel.tcp reaches both processes, and nothing opens a port without naming who may connect.
+func TestTheChartRendersVesselTCP(t *testing.T) {
 	t.Parallel()
 	helm, err := exec.LookPath("helm")
 	if err != nil {
 		t.Skip("helm is not on PATH")
 	}
 	chart := chartWithoutDependencies(t)
-	valuesFor := func(host, baseDomain string, firstPort int) string {
+	vpn := []any{map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "vpn"}}}}
+	valuesFor := func(domain string, from []any) string {
 		return valuesFile(t, map[string]any{
 			"sessions": map[string]any{"namespace": "poseidon-sessions"},
 			"gateway":  map[string]any{"replicas": 1, "localAuth": map[string]any{"enabled": true}},
-			"vessel":   map[string]any{"baseDomain": baseDomain, "sessionCertIssuer": "ca"},
-			"ingress": map[string]any{"enabled": true, "host": "poseidon.example.internal", "envoy": map[string]any{
-				"tcp": map[string]any{"enabled": true, "host": host, "firstPort": firstPort, "ports": 3},
-			}},
+			"ingress":  map[string]any{"enabled": true, "host": "poseidon.example.internal"},
+			"vessel": map[string]any{"baseDomain": "sessions.example.internal", "sessionCertIssuer": "ca",
+				"tcp": map[string]any{"domain": domain, "from": from}},
 		})
 	}
-	docs := renderChart(t, helm, chart, valuesFor("tcp.example.internal", "sessions.example.internal", 21000))
-	var listeners []string
-	for _, l := range dig(docs["Gateway/poseidon-sessions/poseidon-tcp"], "spec")["listeners"].([]any) {
-		l := l.(map[string]any)
-		listeners = append(listeners, fmt.Sprintf("%v %v", l["name"], l["port"]))
+	docs := renderChart(t, helm, chart, valuesFor("vessels.example.internal", vpn))
+	env := renderOperatorEnv(t, docs)
+	if env["SESSION_TCP_DOMAIN"] != "vessels.example.internal" || !strings.Contains(env["SESSION_TCP_FROM"], `"app":"vpn"`) {
+		t.Errorf("operator env = %q from %q", env["SESSION_TCP_DOMAIN"], env["SESSION_TCP_FROM"])
 	}
-	if want := []string{"tcp-21000 21000", "tcp-21001 21001", "tcp-21002 21002"}; !slices.Equal(listeners, want) {
-		t.Errorf("listeners = %v, want %v", listeners, want)
+	if raw, _ := yaml.Marshal(docs["Deployment/poseidon/poseidon-gateway"]); !strings.Contains(string(raw), "SESSION_TCP_DOMAIN") {
+		t.Error("the gateway does not know the TCP domain")
 	}
-	class := dig(docs["Gateway/poseidon-sessions/poseidon-tcp"], "spec")["gatewayClassName"]
-	proxy := dig(docs["GatewayClass//poseidon-envoy-tcp"], "spec", "parametersRef")["name"]
-	if class != "poseidon-envoy-tcp" || proxy != "poseidon-envoy-tcp" {
-		t.Errorf("TCP Gateway uses class %v and EnvoyProxy %v, want its own", class, proxy)
+	if raw, _ := yaml.Marshal(docs["Role/poseidon-sessions/poseidon-operator"]); !strings.Contains(string(raw), "networkpolicies") {
+		t.Error("the operator may not open a vessel's ports")
 	}
-	fleet := dig(docs["EnvoyProxy/poseidon/poseidon-envoy-tcp"], "spec")
-	if fleet == nil {
-		t.Fatal("the chart renders no EnvoyProxy for the TCP class")
-	}
-	if fleet["mergeGateways"] != nil {
-		t.Error("the TCP fleet merges Gateways, so it would share the dashboard's address")
-	}
-	if got := renderOperatorEnv(t, docs)["SESSION_TCP_HOST"]; got != "tcp.example.internal" {
-		t.Errorf("operator SESSION_TCP_HOST = %q", got)
-	}
-	gateway, _ := yaml.Marshal(docs["Deployment/poseidon/poseidon-gateway"])
-	for _, want := range []string{"value: tcp.example.internal", "value: 21000-21002"} {
-		if !strings.Contains(string(gateway), want) {
-			t.Errorf("the gateway Deployment has no %q", want)
-		}
-	}
-	if role, _ := yaml.Marshal(docs["Role/poseidon-sessions/poseidon-gateway-sessions"]); !strings.Contains(string(role), "tcproutes") {
-		t.Error("the gateway may not write TCPRoutes")
-	}
-	for _, bad := range []struct {
-		host, baseDomain string
-		firstPort        int
-		want             string
-	}{
-		{"", "sessions.example.internal", 21000, "ingress.envoy.tcp.host is required"},
-		{"poseidon.example.internal", "sessions.example.internal", 21000, "must not be"},
-		{"tcp.sessions.example.internal", "sessions.example.internal", 21000, "must not be"},
-		{"example.internal", "sessions.example.internal", 21000, "must not be"},
-		{"tcp.example.internal", "", 21000, "needs session hosts"},
-		{"tcp.example.internal", "sessions.example.internal", 65534, "runs past 65535"},
+	for name, file := range map[string]string{
+		"nobody named": valuesFor("vessels.example.internal", []any{}), "the sign-in domain": valuesFor("sessions.example.internal", vpn),
 	} {
-		file := valuesFor(bad.host, bad.baseDomain, bad.firstPort)
 		args := append([]string{"template", "poseidon", chart, "-f", file}, requiredChartValues...)
-		if out, err := exec.Command(helm, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), bad.want) {
-			t.Errorf("%+v rendered (err %v), want a failure saying %q", bad, err, bad.want)
+		if out, err := exec.Command(helm, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), "vessel.tcp.domain") {
+			t.Errorf("%s: rendered (err %v)", name, err)
 		}
 	}
 }

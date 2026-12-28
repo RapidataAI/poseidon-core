@@ -230,6 +230,7 @@ type VesselReconciler struct {
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways;httproutes,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;delete
 
@@ -638,6 +639,9 @@ func (r *VesselReconciler) reconcileSleeping(ctx context.Context, vessel *poseid
 
 // reconcileExposureSurface is best-effort: an exposure/ingress webhook failure costs a URL, never a pod.
 func (r *VesselReconciler) reconcileExposureSurface(ctx context.Context, vessel *poseidonv1alpha1.Vessel) {
+	if err := r.reconcileTCP(ctx, vessel); err != nil {
+		logf.FromContext(ctx).Error(err, "TCP exposures not reconciled; continuing without them", "vessel", vessel.Name)
+	}
 	if err := r.tracePhase(ctx, vessel, obs.SpanVesselExposure, time.Now(),
 		func(ctx context.Context) error {
 			if err := r.reconcileExposures(ctx, vessel); err != nil {

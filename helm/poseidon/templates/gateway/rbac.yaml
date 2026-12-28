@@ -52,13 +52,6 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list"]
-  {{- if .Values.ingress.enabled }}
-  # A TCP exposure's route is its port reservation (gateway/internal/agentapi/expose_tcp.go).
-  # Kept while ingress.envoy.tcp is off: a replica still running during that rollout must be able to close its routes.
-  - apiGroups: ["gateway.networking.k8s.io"]
-    resources: ["tcproutes"]
-    verbs: ["list", "create", "patch", "delete"]
-  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

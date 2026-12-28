@@ -55,8 +55,6 @@ type DB struct {
 	Pool    *pgxpool.Pool
 	url     string // retained for opening a database/sql handle for migrations
 	metrics *obs.GatewayMetrics
-
-	queue keyQueue // WithLock
 }
 
 // Wrap is a DB on pool, already migrated, whose migrations reopen url.
@@ -283,14 +281,8 @@ func (d *DB) Health(ctx context.Context) (MigrationState, error) {
 }
 
 // WithLock runs fn holding a transaction-scoped advisory lock on key, so replicas
-// take turns at it. The lock is released when fn returns. Callers in this process queue before they take a
-// connection, so a burst on one key never holds more than one.
+// take turns at it. The lock is released when fn returns.
 func (d *DB) WithLock(ctx context.Context, key string, fn func(context.Context) error) error {
-	leave, err := d.queue.enter(ctx, key)
-	if err != nil {
-		return fmt.Errorf("db: lock %s: %w", key, err)
-	}
-	defer leave()
 	return pgx.BeginFunc(ctx, d.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
 			return fmt.Errorf("db: lock %s: %w", key, err)

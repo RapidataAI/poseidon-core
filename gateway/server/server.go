@@ -160,7 +160,6 @@ type infra struct {
 	platformImage     string
 	moduleImage       string
 	sessionBaseDomain string
-	tcpPool           agentapi.TCPPool
 	sessionScheme     string
 	publicURL         string
 
@@ -322,10 +321,6 @@ func openInfra(o Options) (*infra, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	tcpPool, err := agentapi.ParseTCPPool(os.Getenv("SESSION_TCP_HOST"), os.Getenv("SESSION_TCP_PORTS"))
-	if err != nil {
-		return nil, nil, err
-	}
 	publicURL := strings.TrimRight(os.Getenv("GATEWAY_PUBLIC_URL"), "/")
 	if publicURL == "" {
 		slog.Warn("GATEWAY_PUBLIC_URL is not set; chat replies will not link to the session")
@@ -425,7 +420,6 @@ func openInfra(o Options) (*infra, func(), error) {
 		platformImage:     platformImage,
 		moduleImage:       moduleImage,
 		sessionBaseDomain: sessionBaseDomain,
-		tcpPool:           tcpPool,
 		sessionScheme:     sessionScheme,
 		publicURL:         publicURL,
 		gwMetrics:         gwMetrics,
@@ -1059,8 +1053,6 @@ func mountRoutes(inf *infra, core *coreServices, o Options) http.Handler {
 		k8sClient:         inf.k8sClient,
 		namespace:         inf.namespace,
 		sessionBaseDomain: inf.sessionBaseDomain,
-		tcpPool:           inf.tcpPool,
-		database:          inf.database,
 		sessionScheme:     inf.sessionScheme,
 		router:            core.router,
 		vcs:               core.vcs,
@@ -1401,14 +1393,14 @@ func roleValid(k8s client.Client, c *authz.Catalog) func(ctx context.Context, na
 }
 
 // packFeatures are the features the pack catalog gates on: the module ids, plus exposures while vessels get
-// any, from session subdomains and the dev stack's or a running module's ports, or can take a TCP port.
+// any, from session subdomains and the dev stack's or a running module's ports.
 func (inf *infra) packFeatures(ids []string) []string {
 	if inf.sessionBaseDomain == "" {
 		return ids
 	}
 	devStack, _ := vesselspec.Exposures(inf.sessionBaseDomain, os.Getenv("POSEIDON_VESSEL_EXPOSED_PORTS"))
 	_, modulePorts := vessel.ModuleVessels(inf.modules.VesselParts(), inf.moduleImage, true)
-	if len(devStack)+len(modulePorts) == 0 && inf.tcpPool.Host == "" {
+	if len(devStack)+len(modulePorts) == 0 && os.Getenv("SESSION_TCP_DOMAIN") == "" {
 		return ids
 	}
 	return append(ids, pkgpacks.FeatureExposures)

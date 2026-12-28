@@ -49,7 +49,7 @@ func TestGatewayModeExposures(t *testing.T) {
 		{"both splits", []poseidonv1alpha1.ExposedPort{code, api}, true, map[string]string{"ves-a": "true", "ves-a-x-code": "true", "ves-a-x-api": ""}},
 		{"SSO switched on", []poseidonv1alpha1.ExposedPort{code, {Name: "api", Port: 5000}}, true, map[string]string{"ves-a": "true", "ves-a-x-code": "true", "ves-a-x-api": "true"}},
 		{"a port removed", []poseidonv1alpha1.ExposedPort{code}, true, map[string]string{"ves-a": "true", "ves-a-x-code": "true"}},
-		{"the last one turned to TCP", []poseidonv1alpha1.ExposedPort{{Name: "api", Port: 5000, SSO: &public, TCPPort: 20007}}, false, map[string]string{"ves-a": "true"}},
+		{"the last one turned to TCP", []poseidonv1alpha1.ExposedPort{{Name: "api", Port: 5000, SSO: &public, Protocol: "tcp"}}, false, map[string]string{"ves-a": "true"}},
 		{"asleep", nil, false, map[string]string{"ves-a": "true"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -137,7 +137,7 @@ func (r *VesselReconciler) moduleExposures(
 }
 
 func sameExposure(a, b poseidonv1alpha1.ExposedPort) bool {
-	return a.Name == b.Name && a.Port == b.Port && a.SSOEnabled() == b.SSOEnabled() && a.TCPPort == b.TCPPort
+	return a.Name == b.Name && a.Port == b.Port && a.SSOEnabled() == b.SSOEnabled() && a.TCP() == b.TCP()
 }
 
 // repinOnWake moves a waking vessel onto the operator's current images, with its pack snapshot's

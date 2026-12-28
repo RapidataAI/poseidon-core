@@ -107,5 +107,7 @@ func SessionScheme(raw, baseDomain string) (string, error) {
 	return "", fmt.Errorf("SESSION_SCHEME must be http or https, not %q", raw)
 }
 
-// TCPURL is where a raw TCP exposure answers: its reserved port on the deployment's TCP host.
-func TCPURL(host string, port int32) string { return fmt.Sprintf("tcp://%s:%d", host, port) }
+// TCPURL is where a vessel's raw TCP port answers: the vessel's own address under the deployment's TCP domain.
+func TCPURL(vessel, domain string, port int32) string {
+	return fmt.Sprintf("tcp://%s.%s:%d", vessel, domain, port)
+}

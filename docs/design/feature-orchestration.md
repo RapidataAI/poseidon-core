@@ -159,7 +159,7 @@ reads and the `target` it replies to. Peer messages touch no work-state.
   ([chat.md](./chat.md)), and the browser terminal (ttyd) attaches to the
   vessel's tmux session.
 - **Exposed dev ports:** `spec.exposedPorts[]` (`operator/internal/controller/exposure.go`)
-  publishes per-vessel HTTPS subdomains, or raw TCP ports on a shared host (`packs/platform/skills/expose-dev-stack/SKILL.md`;
+  publishes per-vessel HTTPS subdomains, or raw TCP ports on the vessel's own address (`packs/platform/skills/expose-dev-stack/SKILL.md`;
   ports 8931 and 8930 are reserved for a `code` editor an org image may run and the `browser`
   module's `recording` server), and each vessel
   can run a DinD sidecar (`DOCKER_HOST=tcp://127.0.0.1:2375`) and clone multiple
