@@ -184,8 +184,12 @@ newer platform's event never fails an older gateway; `poseidon-event` itself ref
 `inferenceEnv` variable and runs its `processName`. Rules on argv live where argv is exact: `vessel/poseidon-gh.sh`
 refuses `gh pr create` (PRs open through `/agent/pr/open`) and `gh pr merge` except `--disable-auto` or a repo
 named `$POSEIDON_AGENT_REPO_PREFIX*` (default `agent-`, the agent's scratch repos), and the global `pre-push`
-hook refuses a push to `main` or `master` outside those repos. A person at the terminal is not stopped by the
-wrapper. Every harness and every process gets the wrapper and the hook; only a shim that maps the decision
+hook refuses a push to `main` or `master` outside those repos. An owner exempts further repos from the hook, not from
+the wrapper, with the personal env var `PUSH_TO_MAIN_REPOS` (Settings › What sessions get): exact `host/owner/name`
+entries, case-sensitive, separated by spaces or commas, no patterns. It has no `POSEIDON_` prefix because
+`secrets.Reserved` refuses that to a personal value. The hook cannot tell whose repo an entry names, nor an org value
+from a personal one, so only the forge's branch protection holds a shared repo's `main`. A person at the terminal is
+not stopped by the wrapper. Every harness and every process gets the wrapper and the hook; only a shim that maps the decision
 gets the `tool.started` refusals.
 
 Agents work through `cd <repo> && …`, which loads no repo doc on any harness (a CLI that reads project docs once
