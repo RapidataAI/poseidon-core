@@ -84,6 +84,30 @@ func TestOpenByMigrationVersion(t *testing.T) {
 	}
 }
 
+// A database whose attachments still hold bytes is refused: this build serves them from the blob store alone.
+func TestOpenRefusesUnmovedAttachmentBytes(t *testing.T) {
+	d, raw := openModuleTestDB(t)
+	ctx := context.Background()
+	exec(t, d, `INSERT INTO users (email, display_name) VALUES ('unmoved@example.com', 'Unmoved') ON CONFLICT DO NOTHING`)
+	t.Cleanup(func() {
+		_, _ = d.Pool.Exec(context.Background(), `DELETE FROM users WHERE email = 'unmoved@example.com'`)
+	})
+	for _, tc := range []struct{ data, wantErr string }{
+		{`'\x01'`, "run poseidon-core " + lastAttachmentMover},
+		{`NULL`, ""},
+	} {
+		exec(t, d, `DELETE FROM message_attachments WHERE author_id = (SELECT id FROM users WHERE email = 'unmoved@example.com')`)
+		exec(t, d, `INSERT INTO message_attachments (author_id, mime, data) SELECT id, 'image/png', `+tc.data+` FROM users WHERE email = 'unmoved@example.com'`)
+		got, err := Open(ctx, Config{URL: raw, AutoMigrate: true}, nil)
+		if err == nil {
+			got.Close()
+		}
+		if (tc.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Fatalf("Open with data %s = %v, want %q", tc.data, err, tc.wantErr)
+		}
+	}
+}
+
 // A module stream a newer image migrated keeps working; dirty and ahead still fails.
 func TestMigrateSchemaToleratesAStreamAheadOfTheBuild(t *testing.T) {
 	d, _ := openModuleTestDB(t)

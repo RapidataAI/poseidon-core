@@ -28,17 +28,14 @@ that keeps them is `storage.backend: fs` plus a bucket name on one PVC (Local di
 
 - **Upload:** the bytes go to the store first, then the row; a failed insert deletes them again.
 - **Serve:** the dashboard and `/agent/image` authorize on the row, then stream the object with its
-  `Content-Length`; a row whose bytes are in neither Postgres nor the store answers 404.
+  `Content-Length`; a row whose bytes the store lacks answers 404.
 - **Cleanup:** the hourly sweep deletes unsent uploads' rows, then every object older than an hour
   that no row names (swept uploads, rows a deleted message cascaded away). It deletes only keys
   shaped like an attachment id, but give the store its own prefix or bucket all the same, and
   restore the database before a gateway starts against an existing bucket.
-- **Moving rows written before blobs:** the gateway leader copies each row's bytes into the store
-  and clears them from Postgres, logging the rows left (`chat: attachment bytes left in Postgres`,
-  `remaining`; each new leader logs it once, `0` included). It waits ten minutes after taking the lead, so a rolling update has
-  finished before rows lose their bytes, retries a failed pass ten minutes later, and checks again
-  hourly. The release that drops the column refuses to boot while
-  any row still holds bytes.
+- **Rows written before blobs:** poseidon-core v0.1.273 is the last release that moves a row's bytes into
+  the store. The gateway refuses to boot while any row still holds bytes; nothing reads the column
+  `message_attachments.data`, and the next release drops it.
 
 ## Why one interface
 

@@ -179,6 +179,9 @@ func (d *DB) migrateCoreOnce(ctx context.Context, log *slog.Logger) error {
 	if err := d.refuseHistoryBeforeBaseline(ctx, driver, src, "core", "public"); err != nil {
 		return err
 	}
+	if err := d.refuseUnmovedAttachments(ctx); err != nil {
+		return err
+	}
 	if version, ahead, err := aheadOfBuildLocked(driver, src); err != nil {
 		return fmt.Errorf("read migration version: %w", err)
 	} else if ahead {
@@ -191,8 +194,7 @@ func (d *DB) migrateCoreOnce(ctx context.Context, log *slog.Logger) error {
 	return nil
 }
 
-// BaselineRefusal is a stream Migrate refused because only the history before its baseline can
-// finish it; its text names no data, so /health may show it.
+// BaselineRefusal is a stream Migrate refused because only an older release can finish it; its text names no data, so /health may show it.
 type BaselineRefusal struct{ msg string }
 
 func (e *BaselineRefusal) Error() string { return e.msg }
@@ -203,6 +205,29 @@ func baselineRefusalf(format string, args ...any) error {
 
 // lastHistoryRelease is the newest poseidon-core release that carries the full history of core's streams.
 const lastHistoryRelease = "v0.1.190"
+
+// lastAttachmentMover is the newest poseidon-core release that moves attachment bytes to the blob store.
+const lastAttachmentMover = "v0.1.273"
+
+// refuseUnmovedAttachments refuses a database whose attachments still hold bytes, which this build cannot serve.
+func (d *DB) refuseUnmovedAttachments(ctx context.Context) error {
+	var column, unmoved bool
+	if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'message_attachments' AND column_name = 'data')`).Scan(&column); err != nil {
+		return fmt.Errorf("look for attachment bytes: %w", err)
+	}
+	if !column {
+		return nil
+	}
+	if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.message_attachments WHERE data IS NOT NULL)`).Scan(&unmoved); err != nil {
+		return fmt.Errorf("look for attachment bytes: %w", err)
+	}
+	if unmoved {
+		return baselineRefusalf("message_attachments still holds bytes: run poseidon-core %s with an attachments blob store until it logs \"attachment bytes left in Postgres\" with remaining=0",
+			lastAttachmentMover)
+	}
+	return nil
+}
 
 // requireBaseline refuses a stream migrated short of its baseline, the oldest migration in src; inCore
 // names the core release that still carries the history before it.

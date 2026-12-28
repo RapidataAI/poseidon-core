@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -92,16 +91,6 @@ func TestAttachmentsIntegration(t *testing.T) {
 		})
 	}
 
-	// Bytes still in a row are served and moved; bytes in neither place are not found.
-	insertBytea := func(t *testing.T, data []byte) string {
-		t.Helper()
-		var id string
-		if err := database.Pool.QueryRow(ctx, `INSERT INTO message_attachments (author_id, mime, data) VALUES ($1, 'image/png', $2) RETURNING id::text`,
-			owner, data).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
 	for name, tc := range map[string]struct {
 		prepare   func(t *testing.T) string
 		want      string
@@ -114,19 +103,7 @@ func TestAttachmentsIntegration(t *testing.T) {
 			}
 			return id
 		}, want: "blob", wantFound: true},
-		"still in its row": {prepare: func(t *testing.T) string { return insertBytea(t, []byte("row")) }, want: "row", wantFound: true},
-		"moved out of its row": {prepare: func(t *testing.T) string {
-			id := insertBytea(t, []byte("moved"))
-			if err := s.MoveAttachmentBytes(ctx, slog.Default(), false); err != nil {
-				t.Fatal(err)
-			}
-			var left bool
-			if err := database.Pool.QueryRow(ctx, `SELECT data IS NOT NULL FROM message_attachments WHERE id = $1`, id).Scan(&left); err != nil || left {
-				t.Fatalf("row still holds bytes = %v (err %v)", left, err)
-			}
-			return id
-		}, want: "moved", wantFound: true},
-		"in neither": {prepare: func(t *testing.T) string {
+		"missing from the blob store": {prepare: func(t *testing.T) string {
 			id, err := s.SaveAttachment(ctx, owner, "image/png", "gone.png", []byte("gone"))
 			if err != nil {
 				t.Fatal(err)

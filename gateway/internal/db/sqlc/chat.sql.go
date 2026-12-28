@@ -174,16 +174,6 @@ func (q *Queries) ClaimChatVessel(ctx context.Context, arg ClaimChatVesselParams
 	return vessel, err
 }
 
-const clearAttachmentBytes = `-- name: ClearAttachmentBytes :exec
-UPDATE message_attachments SET size = octet_length(data), data = NULL WHERE id = $1 AND data IS NOT NULL
-`
-
-// The row's bytes are in the blob store now.
-func (q *Queries) ClearAttachmentBytes(ctx context.Context, id pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, clearAttachmentBytes, id)
-	return err
-}
-
 const clearUserAvatar = `-- name: ClearUserAvatar :exec
 UPDATE users
 SET avatar_data = NULL, avatar_mime = NULL, avatar_updated_at = NULL
@@ -260,17 +250,6 @@ func (q *Queries) CopyMessages(ctx context.Context, arg CopyMessagesParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const countAttachmentsHoldingBytes = `-- name: CountAttachmentsHoldingBytes :one
-SELECT count(*) FROM message_attachments WHERE data IS NOT NULL
-`
-
-func (q *Queries) CountAttachmentsHoldingBytes(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countAttachmentsHoldingBytes)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
 }
 
 const deleteChatShare = `-- name: DeleteChatShare :execrows
@@ -375,7 +354,7 @@ func (q *Queries) ExistingAttachmentIDs(ctx context.Context, ids []pgtype.UUID) 
 }
 
 const getAttachment = `-- name: GetAttachment :one
-SELECT id, author_id, chat_id, vessel, mime, filename, data, size, created_at
+SELECT id, author_id, chat_id, vessel, mime, filename, size, created_at
 FROM message_attachments WHERE id = $1
 `
 
@@ -386,13 +365,11 @@ type GetAttachmentRow struct {
 	Vessel    *string            `json:"vessel"`
 	Mime      string             `json:"mime"`
 	Filename  *string            `json:"filename"`
-	Data      []byte             `json:"data"`
 	Size      *int64             `json:"size"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
-// The attachment row, with its bytes while they are still in Postgres, for the display-serve and
-// agent-fetch paths. The handlers apply their own owner / bound-vessel gate on top of this.
+// The attachment row, for the display-serve and agent-fetch paths. The handlers apply their own owner / bound-vessel gate on top of this.
 func (q *Queries) GetAttachment(ctx context.Context, id pgtype.UUID) (GetAttachmentRow, error) {
 	row := q.db.QueryRow(ctx, getAttachment, id)
 	var i GetAttachmentRow
@@ -403,26 +380,9 @@ func (q *Queries) GetAttachment(ctx context.Context, id pgtype.UUID) (GetAttachm
 		&i.Vessel,
 		&i.Mime,
 		&i.Filename,
-		&i.Data,
 		&i.Size,
 		&i.CreatedAt,
 	)
-	return i, err
-}
-
-const getAttachmentBytes = `-- name: GetAttachmentBytes :one
-SELECT mime, data FROM message_attachments WHERE id = $1 AND data IS NOT NULL
-`
-
-type GetAttachmentBytesRow struct {
-	Mime string `json:"mime"`
-	Data []byte `json:"data"`
-}
-
-func (q *Queries) GetAttachmentBytes(ctx context.Context, id pgtype.UUID) (GetAttachmentBytesRow, error) {
-	row := q.db.QueryRow(ctx, getAttachmentBytes, id)
-	var i GetAttachmentBytesRow
-	err := row.Scan(&i.Mime, &i.Data)
 	return i, err
 }
 
@@ -742,30 +702,6 @@ func (q *Queries) LinkAttachmentsToMessage(ctx context.Context, arg LinkAttachme
 		arg.AuthorID,
 	)
 	return err
-}
-
-const listAttachmentsHoldingBytes = `-- name: ListAttachmentsHoldingBytes :many
-SELECT id FROM message_attachments WHERE data IS NOT NULL ORDER BY id LIMIT $1
-`
-
-func (q *Queries) ListAttachmentsHoldingBytes(ctx context.Context, lim int32) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listAttachmentsHoldingBytes, lim)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.UUID
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listChatDescendants = `-- name: ListChatDescendants :many

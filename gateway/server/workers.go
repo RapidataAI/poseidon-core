@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -35,35 +34,9 @@ type workerDeps struct {
 	namespace   string
 }
 
-// attachmentMoveDelay is how long a new leader waits before moving attachment bytes out of
-// Postgres, and between attempts after a failed one.
-const attachmentMoveDelay = 10 * time.Minute
-
-// moveAttachmentBytes waits out a rolling update (older gateways read only Postgres bytes), moves
-// attachment bytes to the blob store, then hourly catches any those gateways still wrote.
-func moveAttachmentBytes(ctx context.Context, chats *chatstore.Store) {
-	wait, report := attachmentMoveDelay, true
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-		wait = time.Hour
-		err := chats.MoveAttachmentBytes(ctx, slog.Default(), report)
-		report = false
-		if err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "chat: moving attachment bytes failed; trying again",
-				"err", err, "retryIn", attachmentMoveDelay)
-			wait = attachmentMoveDelay
-		}
-	}
-}
-
 // startBackgroundWorkers runs core's loops on the leader until ctx ends.
 func startBackgroundWorkers(ctx context.Context, d workerDeps) {
 	go d.chatStore.SweepUnsentAttachments(ctx, slog.Default())
-	go moveAttachmentBytes(ctx, d.chatStore)
 
 	go vesselbridge.NewReconciler(d.database, d.router, slog.Default()).Run(ctx)
 	go d.router.RunLimitResumes(ctx)

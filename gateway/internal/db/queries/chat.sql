@@ -312,26 +312,12 @@ WHERE id = ANY(@ids::uuid[]) AND author_id = @author_id AND message_id IS NULL;
 DELETE FROM message_attachments
 WHERE message_id IS NULL AND chat_id IS NULL AND created_at < @before;
 
--- name: CountAttachmentsHoldingBytes :one
-SELECT count(*) FROM message_attachments WHERE data IS NOT NULL;
-
--- name: ListAttachmentsHoldingBytes :many
-SELECT id FROM message_attachments WHERE data IS NOT NULL ORDER BY id LIMIT @lim;
-
--- name: GetAttachmentBytes :one
-SELECT mime, data FROM message_attachments WHERE id = @id AND data IS NOT NULL;
-
--- name: ClearAttachmentBytes :exec
--- The row's bytes are in the blob store now.
-UPDATE message_attachments SET size = octet_length(data), data = NULL WHERE id = @id AND data IS NOT NULL;
-
 -- name: ExistingAttachmentIDs :many
 SELECT id FROM message_attachments WHERE id = ANY(@ids::uuid[]);
 
 -- name: GetAttachment :one
--- The attachment row, with its bytes while they are still in Postgres, for the display-serve and
--- agent-fetch paths. The handlers apply their own owner / bound-vessel gate on top of this.
-SELECT id, author_id, chat_id, vessel, mime, filename, data, size, created_at
+-- The attachment row, for the display-serve and agent-fetch paths. The handlers apply their own owner / bound-vessel gate on top of this.
+SELECT id, author_id, chat_id, vessel, mime, filename, size, created_at
 FROM message_attachments WHERE id = $1;
 
 -- name: ChatShowsAttachment :one

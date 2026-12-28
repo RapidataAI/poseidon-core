@@ -318,7 +318,6 @@ describe('ShareDialog', () => {
     { name: 'limits still loading', body: shares, policyHangs: true, says: 'Checking this session…' },
     { name: 'limits that failed to load', body: shares, policyStatus: 500, says: "Couldn't load this session's limits" },
     { name: 'an unknown vessel state', body: unknown, says: "Couldn't check this session" },
-    { name: 'a gateway too old to send the vessel', body: { items: shares.items, visibility: 'private' }, says: "Couldn't check this session" },
   ])('draws the session row for $name', async ({ body, policyStatus, policyHangs, says }) => {
     open({}, body, { policyStatus, policyHangs })
     expect(await screen.findByText(says)).toBeTruthy()

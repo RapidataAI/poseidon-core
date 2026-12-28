@@ -457,8 +457,7 @@ function settleShareWrite(qc: QueryClient, chatId: string, ok: boolean, body: Ch
     const other = shareWrites.busy(String(q.queryKey[1]))
     if (other && q.queryKey[1] !== chatId) other.stale = true
   }
-  // A body without `vessel` is from an older gateway and lacks fields the cache holds: refetch instead.
-  const fresh = drained.body && 'vessel' in drained.body && !drained.stale ? drained.body : undefined
+  const fresh = drained.stale ? undefined : drained.body
   void (async () => {
     // A read started while the lane was busy predates the last write; let it land after and it undoes it.
     await qc.cancelQueries({ queryKey: qk.chatShares(chatId) })
