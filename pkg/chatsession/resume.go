@@ -24,7 +24,8 @@ const ResumePromptMemory = ResumePromptOpening + " because the kernel killed it 
 	resumeInstructions
 
 // ResumePromptNodeMemory replaces it when the node evicted the pod because the node was low on memory.
-const ResumePromptNodeMemory = ResumePromptOpening + " because the node it shares with other sessions was low on memory, " +
+const ResumePromptNodeMemory = ResumePromptOpening +
+	" because the node it shares with other sessions was low on memory, " +
 	"and Poseidon restarted it from your disk. " +
 	"That does not mean this session used too much, so carry on as before, and make long jobs resumable. " +
 	resumeInstructions
