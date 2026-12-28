@@ -98,7 +98,7 @@ work state follows theirs. When a report arrives, unblock whichever sibling wait
 ```bash
 poseidon-api '/agent/vessels?parent=self' | jq -r '.[] | "\(.name)\t\(.prompt)"'   # your fleet
 poseidon-api /agent/message -X POST -H "Content-Type: application/json" -d '{
-  "target": "ves-14xqrphcy6n3wd",
+  "target": "ves-14xqrphcexampl",
   "message": "Requirement change: the retry budget is now 3, not 5. Update the handler and the API doc, and amend your open PR instead of opening a new one."
 }'
 ```

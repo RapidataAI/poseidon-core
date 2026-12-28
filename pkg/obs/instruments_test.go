@@ -231,7 +231,7 @@ func TestVesselKind(t *testing.T) {
 		labels map[string]string
 		want   string
 	}{
-		{map[string]string{ParentLabel: "ves-14xqrphcy6n3wd"}, "node"},
+		{map[string]string{ParentLabel: "ves-14xqrphcexampl"}, "node"},
 		{map[string]string{SourceLabel: "spawn"}, "node"},
 		{map[string]string{SourceLabel: "spawn-detached"}, "session"},
 		{map[string]string{"poseidon.codes/source": "chat"}, "session"},
