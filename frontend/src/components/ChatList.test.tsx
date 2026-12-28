@@ -333,6 +333,23 @@ describe('ChatList', () => {
     act(() => closeShareDialog())
   })
 
+  it('opens a submenu in the menu\'s place on a phone, where no room is left beside it', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 767px)',
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    renderList({ query: '' })
+    fireEvent.contextMenu(await screen.findByText('mine'))
+    const menu = await screen.findByRole('menu')
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Transfer ownership' }))
+    expect(await within(menu).findByRole('menuitem', { name: 'No teammates found' })).toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitem', { name: 'Delete chat' })).not.toBeInTheDocument()
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Transfer ownership' }))
+    expect(await within(menu).findByRole('menuitem', { name: 'Delete chat' })).toBeInTheDocument()
+  })
+
   it('offers Fork on every chat its reader may prompt, shared or not', async () => {
     extraChats = [chat('watched', { ownerEmail: 'mona@example.com', viewOnly: true })]
     renderList({ query: '' })
