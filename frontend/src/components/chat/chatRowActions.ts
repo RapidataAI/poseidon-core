@@ -75,14 +75,11 @@ export function useShareSummary(chat?: Pick<Chat, 'id' | 'visibility'>) {
       else if (upgrading.has(key)) pending.set(p.id, 'edit')
     }
   }
-  // A body without `vessel` comes from a gateway older than the visibility and vessel fields.
-  const legacy = !!query.data && !('vessel' in query.data)
   const visibility = query.data?.visibility ?? (inheritsFrom ? undefined : chat?.visibility) ?? 'private'
   return {
     chatId,
     inheritsFrom,
     data: query.data,
-    legacy,
     isLoading: own.isLoading || query.isLoading,
     error: own.error ?? query.error,
     saved,
@@ -100,7 +97,7 @@ export function useChatPeople(chat: Pick<Chat, 'id' | 'visibility'>) {
   const { data: users = [] } = useUsers()
   const { data: me } = useUser()
   const summary = useShareSummary(chat)
-  const { data, legacy, isLoading, error, saved, items: shares, pending, visibility, inheritsFrom } = summary
+  const { data, isLoading, error, saved, items: shares, pending, visibility, inheritsFrom } = summary
   const chatId = summary.chatId ?? chat.id
   const share = useShareChat()
   const unshare = useUnshareChat()
@@ -108,7 +105,7 @@ export function useChatPeople(chat: Pick<Chat, 'id' | 'visibility'>) {
   const undoableRemoves = useUndoableIds(SHARE_REMOVE)
   const undoableEdits = useUndoableIds(SHARE_EDIT)
   const vessel = data?.vessel ?? null
-  const vesselUnknown = legacy || !!data?.vesselUnknown
+  const vesselUnknown = !!data?.vesselUnknown
 
   // cancel drops u's pending actions still in their undo window; true when it dropped one.
   const cancel = (u: User): boolean => {

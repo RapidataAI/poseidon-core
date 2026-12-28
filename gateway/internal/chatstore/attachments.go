@@ -29,8 +29,6 @@ type Attachment struct {
 	Filename string
 	// Size is the byte count, or -1 when unknown.
 	Size int64
-	// inline holds the bytes of a row the move to the blob store has not reached yet.
-	inline []byte
 }
 
 // ErrAttachmentsOff is an upload on a deployment with no attachments blob store configured.
@@ -198,23 +196,16 @@ func (s *Store) GetAttachment(ctx context.Context, id string) (Attachment, bool,
 		Mime:     row.Mime,
 		Filename: strVal(row.Filename),
 		Size:     -1,
-		inline:   row.Data,
 	}
 	if row.Size != nil {
 		att.Size = *row.Size
-	}
-	if row.Data != nil {
-		att.Size = int64(len(row.Data))
 	}
 	return att, true, nil
 }
 
 // OpenAttachment opens att's bytes, which the caller closes; ok is false (with a nil error) when
-// neither its row nor the blob store holds them.
+// the blob store does not hold them.
 func (s *Store) OpenAttachment(ctx context.Context, att Attachment) (io.ReadCloser, bool, error) {
-	if att.inline != nil {
-		return io.NopCloser(bytes.NewReader(att.inline)), true, nil
-	}
 	if s.Attachments == nil {
 		return nil, false, nil
 	}
@@ -226,60 +217,6 @@ func (s *Store) OpenAttachment(ctx context.Context, att Attachment) (io.ReadClos
 		return nil, false, err
 	}
 	return body, true, nil
-}
-
-// moveBatch is how many rows one pass of MoveAttachmentBytes lists; each row's bytes load alone.
-const moveBatch = 50
-
-// MoveAttachmentBytes copies the bytes every row still holds into the attachments blob store and
-// clears them from the row, logging how many rows remain (with none left, only when report says);
-// nil once none do, or with no store.
-func (s *Store) MoveAttachmentBytes(ctx context.Context, log *slog.Logger, report bool) error {
-	left, err := s.q.CountAttachmentsHoldingBytes(ctx)
-	if err != nil {
-		return err
-	}
-	if s.Attachments == nil {
-		if left > 0 {
-			log.WarnContext(ctx, "chat: attachments still hold bytes in Postgres and no attachments blob store is configured",
-				"remaining", left)
-		}
-		return nil
-	}
-	if left > 0 || report {
-		log.InfoContext(ctx, "chat: attachment bytes left in Postgres", "remaining", left)
-	}
-	for left > 0 {
-		ids, err := s.q.ListAttachmentsHoldingBytes(ctx, moveBatch)
-		if err != nil || len(ids) == 0 {
-			return err
-		}
-		for _, id := range ids {
-			if err := s.moveAttachmentBytes(ctx, id); err != nil {
-				return fmt.Errorf("attachment %s: %w", db.FormatUUID(id), err)
-			}
-		}
-		if left, err = s.q.CountAttachmentsHoldingBytes(ctx); err != nil {
-			return err
-		}
-		log.InfoContext(ctx, "chat: attachment bytes left in Postgres", "remaining", left)
-	}
-	return nil
-}
-
-func (s *Store) moveAttachmentBytes(ctx context.Context, id pgtype.UUID) error {
-	row, err := s.q.GetAttachmentBytes(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	key := db.FormatUUID(id)
-	if _, err := s.Attachments.Put(ctx, key, bytes.NewReader(row.Data), blobstore.PutOptions{ContentType: row.Mime}); err != nil {
-		return err
-	}
-	return s.q.ClearAttachmentBytes(ctx, id)
 }
 
 // blobGrace is how old a blob without a row must be before the sweep deletes it, so an upload whose
