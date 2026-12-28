@@ -117,12 +117,13 @@ func stateInput(c *chatResponse, pendingKeys []string, asks map[string]func(stri
 	appendPR := func(pr prResponse) {
 		role := roles[moduleapi.PRRef{Repo: strings.ToLower(pr.Repo), Number: pr.Number}]
 		in.PRs = append(in.PRs, chatstate.PR{
-			Repo:        pr.Repo,
-			Number:      pr.Number,
-			State:       pr.State,
-			Draft:       pr.Draft,
-			ReviewByYou: role.ReviewRequested,
-			CanActSelf:  role.CanActSelf,
+			Repo:             pr.Repo,
+			Number:           pr.Number,
+			State:            pr.State,
+			Draft:            pr.Draft,
+			ReviewByYou:      role.ReviewRequested,
+			CanActSelf:       role.CanActSelf,
+			ChangesRequested: role.ChangesRequested,
 		})
 	}
 	for _, pr := range c.PRs {

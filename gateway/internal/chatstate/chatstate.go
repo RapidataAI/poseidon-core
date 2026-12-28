@@ -65,6 +65,8 @@ type PR struct {
 	Draft       bool
 	ReviewByYou bool
 	CanActSelf  bool
+	// ChangesRequested: a review of the reader's own PR asks for changes nobody was asked to re-review.
+	ChangesRequested bool
 }
 
 // Derive is the one place a chat's state is decided. An ask or a held write outranks everything,
@@ -84,8 +86,11 @@ func Derive(in Input, now time.Time) Result {
 	case deadEnd(in.PRs) && !in.BlockCleared:
 		return Result{State: You, Reason: "Every PR closed unmerged"}
 	}
-	if r := reviewByYou(in.PRs); r != "" {
-		return Result{State: You, Reason: r}
+	if r := readyPRs(in.PRs, func(pr PR) bool { return pr.ReviewByYou }); r != "" {
+		return Result{State: You, Reason: "Review " + r}
+	}
+	if r := readyPRs(in.PRs, func(pr PR) bool { return pr.ChangesRequested }); r != "" {
+		return Result{State: You, Reason: "Changes requested on " + r}
 	}
 	if w := openPRs(in.PRs); w != nil {
 		return Result{State: Waiting, Wait: w}
@@ -121,19 +126,16 @@ func deadEnd(prs []PR) bool {
 	return len(prs) > 0
 }
 
-// reviewByYou names open non-draft PRs awaiting the reader's own review, "" when none.
-func reviewByYou(prs []PR) string {
-	var mine []string
+// readyPRs names the open non-draft PRs that match, "" when none.
+func readyPRs(prs []PR, match func(PR) bool) string {
+	var names []string
 	for _, pr := range prs {
-		if !pr.ReviewByYou || pr.Draft || (pr.State != "" && pr.State != "open") {
+		if !match(pr) || pr.Draft || (pr.State != "" && pr.State != "open") {
 			continue
 		}
-		mine = append(mine, prLabel(pr))
+		names = append(names, prLabel(pr))
 	}
-	if len(mine) == 0 {
-		return ""
-	}
-	return "Review " + strings.Join(mine, ", ")
+	return strings.Join(names, ", ")
 }
 
 // openPRs waits on whoever reviews and merges the chat's open PRs, nil when none is open. A PR no

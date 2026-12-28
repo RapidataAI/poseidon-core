@@ -122,6 +122,8 @@ rules place it (below). In priority order:
 3. **done**: its own `chats.completed_at` flag.
 4. **you** again: the vessel failed (`Failed`), or every PR closed unmerged by
    someone other than its owner (the owner's own close records the dismissal).
+   A review requested from the reader comes next, then a review requesting changes on the reader's own PR
+   that no reviewer was asked to look at again (`PRViewerRole.ChangesRequested`).
 5. **waiting**: a PR the chat opened is still open and out of draft (below).
 6. **open**: everything else.
 
@@ -171,7 +173,8 @@ not).
 ## Waiting
 
 A chat is **waiting** while a PR it opened is open and out of draft, and nothing
-above outranks it: a reviewer has to approve and someone has to merge. A draft is
+above outranks it: a reviewer has to approve and someone has to merge. Requested changes end the wait until
+someone re-requests the review. A draft is
 its owner's to mark ready, so it stays Open. Only facts the gateway holds put a
 chat here. An ask put to the owner (`AskUserQuestion`, a plan, a split) outranks
 the wait so it sits in Needs you; a question asked only in prose moves nothing.

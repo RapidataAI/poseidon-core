@@ -186,6 +186,9 @@ type PRViewerRole struct {
 	// CanActSelf is true when the viewer can review or merge the PR themselves (e.g. merge
 	// permission on the repo), so the chat stays Open instead of Waiting.
 	CanActSelf bool
+	// ChangesRequested is true when the PR is the viewer's own, a review requests changes and no
+	// reviewer is asked to look again, so the next move is the viewer's.
+	ChangesRequested bool
 }
 
 // PRViewerRoles places each open PR in refs for userID; a PR with no special role is omitted.

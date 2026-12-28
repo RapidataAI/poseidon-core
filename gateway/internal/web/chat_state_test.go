@@ -86,6 +86,14 @@ func TestAttachStatePersonalPRReview(t *testing.T) {
 			wantCalled: true,
 		},
 		{
+			name:       "changes requested on the viewer's PR moves chat from waiting to you",
+			prs:        []prResponse{{Repo: "ExampleOrg/poseidon", Number: 42, State: "open"}},
+			roles:      map[moduleapi.PRRef]moduleapi.PRViewerRole{{Repo: "exampleorg/poseidon", Number: 42}: {ChangesRequested: true}},
+			wantState:  "you",
+			wantReason: "Changes requested on poseidon#42",
+			wantCalled: true,
+		},
+		{
 			name:       "unrelated open PR stays waiting",
 			prs:        []prResponse{{Repo: "ExampleOrg/poseidon", Number: 42, State: "open"}},
 			roles:      map[moduleapi.PRRef]moduleapi.PRViewerRole{{Repo: "ExampleOrg/poseidon", Number: 99}: {ReviewRequested: true}},

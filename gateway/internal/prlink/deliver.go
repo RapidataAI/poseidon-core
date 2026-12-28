@@ -66,7 +66,7 @@ func eventExcerpt(body string) string {
 	return "\n> " + t
 }
 
-const answeredElsewhere = " — answered in its threads"
+const answeredElsewhere = " — responders are answering its threads"
 
 func buildReviewEventText(ev moduleapi.ReviewEvent) string {
 	ref := MarkdownRef(ev.Repo, ev.Number, ev.URL, ev.PRURL)
