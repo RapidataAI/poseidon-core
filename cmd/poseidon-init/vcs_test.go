@@ -409,6 +409,7 @@ func TestVCSEnvAllowlist(t *testing.T) {
 		"GITLAB_TOKEN", "GITLAB_HOST", "GL_TOKEN", "GL_HOST",
 		"GITEA_TOKEN", "FORGEJO_TOKEN", "VCS_TOKEN", "VCS_HOST",
 		"POSEIDON_VCS_PROVIDER_CUSTOM", "POSEIDON_VCS_PROVIDER_1",
+		"POSEIDON_VCS_LOGIN", "POSEIDON_VCS_COAUTHOR_EMAIL",
 	}
 	for _, name := range allowed {
 		t.Run("allows_"+name, func(t *testing.T) {

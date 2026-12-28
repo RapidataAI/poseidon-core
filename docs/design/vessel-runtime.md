@@ -254,8 +254,9 @@ How a vessel pod runs, sleeps, wakes, is reached and stays alive. Read before to
   sleeps with its brief unworked until a human notices. A pod whose opening
   prompt has not finished a turn is also kept off scale-down (`safeToEvictFor`): its busy report
   may not have landed yet. A pod lost to memory mid-turn (the agent container `OOMKilled`, or the node
-  evicting the pod for memory) spends the same budget on `ResumePromptMemory`, which tells the agent not to
-  repeat the work unchanged; past the budget, or with nothing cut off, it goes `Failed`. Any other failed pod goes `Failed` with `status.failureReason`, which
+  evicting the pod for memory) spends the same budget on a prompt that says only what the status proves:
+  an eviction means the node was full (`ResumePromptNodeMemory`), while `OOMKilled` looks the same at the
+  container's own limit and on a node whose pods together use too much, so `ResumePromptMemory` names both; past the budget, or with nothing cut off, it goes `Failed`. Any other failed pod goes `Failed` with `status.failureReason`, which
   the dashboard shows.
 
 ## A live status line needs a terminal event the pod cannot be trusted to send

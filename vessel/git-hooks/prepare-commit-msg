@@ -11,8 +11,8 @@ add_coauthor() {
     local coauthor_file="${POSEIDON_COAUTHOR_FILE:-/data/workspace/.poseidon-coauthor}" name email
     [ -f "$coauthor_file" ] || return 0
 
-    name=$(sed -n 's/^name=//p' "$coauthor_file" 2>/dev/null)
-    # The linked VCS account's noreply address arrives in vcs.env after boot wrote the file.
+    # The linked VCS account's login and noreply address arrive in vcs.env after boot wrote the file.
+    name=${POSEIDON_VCS_LOGIN:-$(sed -n 's/^name=//p' "$coauthor_file" 2>/dev/null)}
     email=${POSEIDON_VCS_COAUTHOR_EMAIL:-$(sed -n 's/^email=//p' "$coauthor_file" 2>/dev/null)}
     if [ -z "$name" ] || [ -z "$email" ]; then
         return 0

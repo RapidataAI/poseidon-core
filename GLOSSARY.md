@@ -33,7 +33,7 @@ A vessel whose pod was slept after its idle timeout; its next message wakes it (
 _Avoid_: docked, stopped
 
 **Out of memory**:
-A vessel whose pod was killed for using more memory than its machine allows.
+A vessel whose pod was killed for memory: it reached its own limit, or its node was full.
 _Avoid_: capsized, OOM
 
 **Expired**:

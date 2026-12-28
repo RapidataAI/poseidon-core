@@ -220,7 +220,7 @@ func TestPrepareCommitMsgRunsModuleHooks(t *testing.T) {
 			put(t, msg, "subject\n")
 			cmd := exec.Command("bash", "../../vessel/git-hooks/prepare-commit-msg", msg, tc.source)
 			cmd.Env = append(os.Environ(), "POSEIDON_COAUTHOR_FILE="+filepath.Join(dir, "coauthor"),
-				"POSEIDON_MODULES_ROOT="+modules, "POSEIDON_MODULES=bbb,aaa", "POSEIDON_VCS_COAUTHOR_EMAIL=")
+				"POSEIDON_MODULES_ROOT="+modules, "POSEIDON_MODULES=bbb,aaa", "POSEIDON_VCS_LOGIN=", "POSEIDON_VCS_COAUTHOR_EMAIL=")
 			cmd.Env = append(cmd.Env, tc.env...)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("hook failed: %v\n%s", err, out)
@@ -228,6 +228,40 @@ func TestPrepareCommitMsgRunsModuleHooks(t *testing.T) {
 			got, _ := os.ReadFile(msg)
 			if string(got) != tc.want {
 				t.Fatalf("message %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The co-author trailer is public on a public repo, so its name is never the owner's email, whether the
+// linked account is known at boot, arrives after it, or never does.
+func TestCoAuthorTrailerNamesNoEmail(t *testing.T) {
+	const linked = "export POSEIDON_VCS_LOGIN='ada-dev'\nexport POSEIDON_VCS_COAUTHOR_EMAIL='7+ada-dev@users.noreply.example.com'\n"
+	for _, tc := range []struct {
+		name, userName, atBoot, atCommit, want string
+	}{
+		{"the linked login beats the display name", "Ada Lovelace", linked, "", "ada-dev <7+ada-dev@users.noreply.example.com>"},
+		{"an account that arrives after boot", "ada@example.com", "", linked, "ada-dev <7+ada-dev@users.noreply.example.com>"},
+		{"no account keeps the display name", "Ada Lovelace", "", "", "Ada Lovelace <ada@example.com>"},
+		{"no account and an email as display name", "ada@example.com", "", "", "ada <ada@example.com>"},
+		{"no account and an email inside the display name", "Ada (ada@example.com)", "", "", "ada <ada@example.com>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			vcs, msg := filepath.Join(dir, "vcs.env"), filepath.Join(dir, "MSG")
+			put(t, vcs, tc.atBoot)
+			put(t, msg, "subject\n")
+			put(t, filepath.Join(dir, "late.env"), tc.atCommit)
+			cmd := exec.Command("bash", "-euc", `. ../../vessel/poseidon-git-identity.sh; poseidon_setup_git_identity
+				. "$1/late.env"; bash ../../vessel/git-hooks/prepare-commit-msg "$1/MSG" message`, "_", dir)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "DATA_DIR=" + dir, "POSEIDON_VCS_ENV_FILE=" + vcs,
+				"POSEIDON_MODULES=", "POSEIDON_USER_NAME=" + tc.userName, "POSEIDON_USER_EMAIL=ada@example.com"}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			got, _ := os.ReadFile(msg)
+			if want := "subject\n\nCo-Authored-By: " + tc.want + "\n"; string(got) != want {
+				t.Fatalf("message %q, want %q", got, want)
 			}
 		})
 	}

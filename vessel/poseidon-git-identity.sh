@@ -10,9 +10,8 @@ poseidon_setup_git_identity() {
 
     user_name="${POSEIDON_USER_NAME:-}"
     user_email="${POSEIDON_USER_EMAIL:-}"
-    # The OIDC `name` claim is sometimes blank; derive a display name from the
-    # email local-part when needed.
-    if [[ -z "$user_name" && -n "$user_email" ]]; then
+    # The OIDC `name` claim is sometimes blank or the email itself, which a commit trailer would publish.
+    if [[ -z "$user_name" || "$user_name" =~ [^[:space:]]@[^[:space:]] ]]; then
         user_name="${user_email%@*}"
     fi
 
@@ -25,10 +24,14 @@ poseidon_setup_git_identity() {
     coauthor_email="$user_email"
 
     # The VCS provider names the owner's linked account (a noreply address) so commits link to it.
-    local vcs_file="${POSEIDON_VCS_ENV_FILE:-/run/poseidon/vcs.env}" linked=""
+    local vcs_file="${POSEIDON_VCS_ENV_FILE:-/run/poseidon/vcs.env}" linked="" login=""
     # shellcheck source=/dev/null
-    [[ -r "$vcs_file" ]] && linked="$(. "$vcs_file" 2>/dev/null; printf '%s' "${POSEIDON_VCS_COAUTHOR_EMAIL:-}")"
+    if [[ -r "$vcs_file" ]]; then
+        linked="$(. "$vcs_file" 2>/dev/null; printf '%s' "${POSEIDON_VCS_COAUTHOR_EMAIL:-}")"
+        login="$(. "$vcs_file" 2>/dev/null; printf '%s' "${POSEIDON_VCS_LOGIN:-}")"
+    fi
     [[ -n "$linked" ]] && coauthor_email="$linked"
+    [[ -n "$login" ]] && coauthor_name="$login"
 
     # The hook defaults to this path when the env var is unset; resolve to the same.
     export POSEIDON_COAUTHOR_FILE="${POSEIDON_COAUTHOR_FILE:-${DATA_DIR:-/data}/workspace/.poseidon-coauthor}"

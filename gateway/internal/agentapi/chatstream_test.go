@@ -447,6 +447,7 @@ func TestChatUser_DedupesEchoes(t *testing.T) {
 			"look:\n<pasted_content id=\"3\">\nfirst\nsecond\n</pasted_content id=\"3\">", []string{"look:\nfirst\nsecond"}},
 		{"the operator's resume prompt records as its note", nil, chatsession.ResumePrompt, []string{resumeNote}},
 		{"the out-of-memory resume prompt records as its note", nil, chatsession.ResumePromptMemory, []string{resumeMemoryNote}},
+		{"the full-node resume prompt records as its note", nil, chatsession.ResumePromptNodeMemory, []string{resumeNodeMemoryNote}},
 		{"the limit resume prompt records as its note", nil, vessel.LimitResumePrompt, []string{limitResumeNote}},
 		{"review relay", nil, prlink.ReviewPostedOpening + "\n\nPR: o/r PR#1\nReviewer: @bob", nil},
 		{"ready relay", nil, prlink.ReadyForReviewOpening + "\n\nPR: o/r PR#1", nil},
