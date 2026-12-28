@@ -28,7 +28,6 @@ import { useRouteReady } from '@/telemetry/routeSpans'
 import { CursorHint, ModeLine } from '@/components/chat/ModeLine'
 import { useTranscriptFind } from '@/components/chat/TranscriptFind'
 import { AttachButton } from '@/components/chat/AttachButton'
-import { MicButton } from '@/components/chat/MicButton'
 import { ModelPicker } from '@/components/chat/ModelPicker'
 import { ContextMeter } from '@/components/chat/ContextMeter'
 import { Lightbox, type GalleryImage } from '@/components/chat/Lightbox'
@@ -48,7 +47,7 @@ import { ChatHeader } from '@/components/chat/ChatHeader'
 import { useLayoutParts } from '@/lib/layoutParts'
 import { chatAgentEqual } from '@/modules/hookContexts'
 import { ChatSlotHooksBridge } from '@/modules/HookIsolation'
-import { chatSlot, chatSource, composerSlot, contributors, safeCall, stageTabContributions } from '@/modules/slots'
+import { chatSlot, chatSource, composerSlot, contributors, draftToolSlot, safeCall, stageTabContributions } from '@/modules/slots'
 import { SlotBoundary } from '@/modules/SlotBoundary'
 import { WhatIDid } from '@/components/chat/WhatIDid'
 import { turnsOf } from '@/lib/toolEvents'
@@ -1709,7 +1708,11 @@ function Composer({
                 }
               />}
               <AttachButton onFiles={ci.addFiles} disabled={disabled} />
-              <MicButton value={text} onChange={setDraft} disabled={disabled} />
+              {draftToolSlot().map(({ id, Component }) => (
+                <SlotBoundary key={id} moduleId={id} slot="DraftTool" resetKey={chat.id}>
+                  <Component draft={text} setDraft={setDraft} disabled={disabled} />
+                </SlotBoundary>
+              ))}
               {chatSlot('ComposerTool').map(({ id, Component }) => (
                 <SlotBoundary key={id} moduleId={id} slot="ComposerTool" resetKey={chat.id}>
                   <Component chat={chat} session={session} sessionKey={chat.sessionKey ?? ''} gone={gone} />

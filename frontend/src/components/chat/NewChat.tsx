@@ -15,7 +15,8 @@ import { useDraft } from '@/components/chat/chatActions'
 import { ComposerBox, ComposerTextarea } from '@/components/chat/ComposerBox'
 import { ComposerImages } from '@/components/chat/ComposerImages'
 import { AttachButton } from '@/components/chat/AttachButton'
-import { MicButton } from '@/components/chat/MicButton'
+import { draftToolSlot } from '@/modules/slots'
+import { SlotBoundary } from '@/modules/SlotBoundary'
 import { FavoriteChips } from '@/components/chat/FavoriteChips'
 import { ModelPicker } from '@/components/chat/ModelPicker'
 import { ModeLine } from '@/components/chat/ModeLine'
@@ -165,7 +166,11 @@ export function NewChat() {
           </div>
           <div className="flex items-center gap-1 px-2.5 pb-2.5">
             <AttachButton onFiles={ci.addFiles} />
-            <MicButton value={text} onChange={setDraft} />
+            {draftToolSlot().map(({ id, Component }) => (
+              <SlotBoundary key={id} moduleId={id} slot="DraftTool">
+                <Component draft={text} setDraft={setDraft} />
+              </SlotBoundary>
+            ))}
             <div className="flex-1" />
             <button
               onClick={submit}

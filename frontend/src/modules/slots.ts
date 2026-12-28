@@ -13,6 +13,7 @@ import type {
   ChatSlotProps,
   ChatSource,
   ComposerAccessoryProps,
+  DraftToolProps,
   MergeBoxProps,
   Contributor,
   CredentialSlotEntry,
@@ -169,6 +170,11 @@ export function resolveModuleInboxHref(
 // The components above a conversation's composer, keyed by their contributor's id.
 export function composerSlot(from: Contributor[] = contributors()): { id: string; Component: ComponentType<ComposerAccessoryProps> }[] {
   return from.flatMap((c) => (c.ComposerAccessory ? [{ id: c.id, Component: c.ComposerAccessory }] : []))
+}
+
+// The draft tools in both composers' toolbars, keyed by their contributor's id.
+export function draftToolSlot(from: Contributor[] = contributors()): { id: string; Component: ComponentType<DraftToolProps> }[] {
+  return from.flatMap((c) => (c.DraftTool ? [{ id: c.id, Component: c.DraftTool }] : []))
 }
 
 // The components filling a pull request's merge box, keyed by their contributor's id.

@@ -161,6 +161,13 @@ export interface MergeBoxProps {
   state: 'open' | 'merged' | 'closed'
 }
 
+// A tool in both composers' toolbars that writes into the unsent draft (dictation, say).
+export interface DraftToolProps {
+  draft: string
+  setDraft: (next: string) => void
+  disabled?: boolean
+}
+
 export interface ComposerAccessoryProps extends ChatSlotProps {
   // A turn is running.
   running: boolean
@@ -370,7 +377,9 @@ export interface ModuleContributions {
   ChatHeaderItem?: ComponentType<ChatSlotProps>
   ChatCard?: ComponentType<ChatSlotProps>
   ChatDrawerSection?: ComponentType<ChatSlotProps>
-  // In the composer's toolbar, after its attach and dictate buttons.
+  // After the attach button of the new-chat and conversation composers; DraftTool before ComposerTool.
+  DraftTool?: ComponentType<DraftToolProps>
+  // In a conversation composer's toolbar, after its attach button and draft tools.
   ComposerTool?: ComponentType<ChatSlotProps>
   // Over the conversation, first in it: an effect such as an animation on a failed vessel.
   ChatOverlay?: ComponentType<ChatSlotProps>
