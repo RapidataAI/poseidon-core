@@ -30,7 +30,7 @@ func NewChat(t time.Time) string {
 	return ChatPrefix + encode(base62, t.Sub(epoch).Milliseconds(), chatTimeLen) + random(base62, chatRandLen)
 }
 
-// NewVessel is a vessel name minted at t, such as "ves-14xqrphcy6n3wd".
+// NewVessel is a vessel name minted at t, such as "ves-14xqrphcexampl".
 func NewVessel(t time.Time) string {
 	return VesselPrefix + encode(base36, t.Sub(epoch).Milliseconds(), vesselTimeLen) + random(base36, vesselRandLen)
 }

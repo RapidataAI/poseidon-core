@@ -24,8 +24,8 @@ func TestClaimChatVesselIntegration(t *testing.T) {
 	for _, step := range []struct{ old, claim, want string }{
 		{"", "session-claim", "session-claim"},
 		{"", "session-late", "session-claim"},
-		{"session-claim", "ves-14xv70axgn5cti", "ves-14xv70axgn5cti"},
-		{"session-claim", "ves-14xv70axgn5ctj", "ves-14xv70axgn5cti"},
+		{"session-claim", "ves-14xv70axsample", "ves-14xv70axsample"},
+		{"session-claim", "ves-14xv70axgn5ctj", "ves-14xv70axsample"},
 	} {
 		if got, err := s.ClaimChatVessel(ctx, chatID, step.old, step.claim); err != nil || got != step.want {
 			t.Fatalf("claim %q over %q = %q, %v; want %q", step.claim, step.old, got, err, step.want)

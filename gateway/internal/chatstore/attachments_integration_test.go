@@ -160,7 +160,7 @@ func TestAttachmentsIntegration(t *testing.T) {
 		"a row names it":         {key: kept, before: later, wantKept: true},
 		"orphaned before cutoff": {key: "00000000-0000-4000-8000-000000000001", put: true, before: later},
 		"orphaned after cutoff":  {key: "00000000-0000-4000-8000-000000000002", put: true, before: earlier, wantKept: true},
-		"not an attachment":      {key: "ves-14xqrphcy6n3wd/transcript", put: true, before: later, wantKept: true},
+		"not an attachment":      {key: "ves-14xqrphcexampl/transcript", put: true, before: later, wantKept: true},
 	} {
 		t.Run("blob sweep/"+name, func(t *testing.T) {
 			if tc.put {

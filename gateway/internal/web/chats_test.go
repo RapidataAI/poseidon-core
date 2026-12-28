@@ -42,7 +42,7 @@ func TestDisplayHost(t *testing.T) {
 		name, source, vessel, want string
 	}{
 		{"a channel chat names its vessel", "chat_app", "t-0123456789abcd", "t-0123456789abcd"},
-		{"another channel's chat names its vessel", "slack", "ves-14xv70axgn5cti", "ves-14xv70axgn5cti"},
+		{"another channel's chat names its vessel", "slack", "ves-14xv70axsample", "ves-14xv70axsample"},
 		{"dashboard chat answers through Vessel instead", chatstore.SourceDashboard, "session-abc123", ""},
 	}
 	for _, tc := range cases {
