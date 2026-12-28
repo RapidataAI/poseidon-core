@@ -123,6 +123,15 @@ describe('markdown images', () => {
   })
 })
 
+describe('markdown links', () => {
+  it('renders stripped schemes like file:// as plain text instead of a dead link', () => {
+    md('See [notes.md](file:///data/workspace/notes.md) and [docs](https://example.com/docs).')
+    expect(screen.getByText(/notes\.md/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'notes.md' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'docs' })).toHaveAttribute('href', 'https://example.com/docs')
+  })
+})
+
 describe('markdown visualization previews', () => {
   const page = '/dump/person@example.com/prototypes/stopping/index.html'
   it.each([
