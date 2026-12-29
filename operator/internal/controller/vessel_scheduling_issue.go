@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	poseidonv1alpha1 "github.com/RapidataAI/poseidon-core/api/v1alpha1"
+	"github.com/RapidataAI/poseidon-core/pkg/chatsession"
 )
 
 // podSchedulingIssue reads the scheduler's verdict off a pod it has not placed;
@@ -129,13 +130,17 @@ func podLostToNode(pod *corev1.Pod) bool {
 	return false
 }
 
-// podLostToMemory reports an agent container killed at its memory limit, or a pod its node evicted for memory.
-func podLostToMemory(pod *corev1.Pod) bool {
-	if agentOOMKilledAt(pod) != nil {
-		return true
-	}
+// memoryResumePrompt is the resume prompt for a pod lost to memory, "" for any other pod. Only an eviction
+// proves the node was full: OOMKilled reads the same at the container's limit and on a full node.
+func memoryResumePrompt(pod *corev1.Pod) string {
 	m := lowOnResource.FindStringSubmatch(pod.Status.Message)
-	return pod.Status.Reason == "Evicted" && m != nil && m[1] == "memory"
+	switch {
+	case pod.Status.Reason == "Evicted" && m != nil && m[1] == "memory":
+		return chatsession.ResumePromptNodeMemory
+	case agentOOMKilledAt(pod) != nil:
+		return chatsession.ResumePromptMemory
+	}
+	return ""
 }
 
 // podFailureReason names why a Failed pod failed: the pod's own reason (an eviction), else how

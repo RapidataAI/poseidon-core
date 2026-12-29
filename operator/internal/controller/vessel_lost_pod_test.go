@@ -97,7 +97,7 @@ func TestSleepLostPod(t *testing.T) {
 }
 
 // A pod killed for memory mid-turn left the turn dead until a person noticed; it must resume with the
-// memory prompt, but not loop past the budget, and not when nothing was cut off.
+// prompt its cause supports, but not loop past the budget, and not when nothing was cut off.
 func TestFailCliPodLostToMemory(t *testing.T) {
 	ended := metav1.NewTime(time.Now().Add(-time.Minute))
 	evicted := func(resource string) corev1.PodStatus {
@@ -111,10 +111,11 @@ func TestFailCliPodLostToMemory(t *testing.T) {
 		pod        corev1.PodStatus
 		idle       bool
 		spent      bool
-		wantReason string // "" wants a resume
+		wantPrompt string
+		wantReason string // set when no resume is wanted
 	}{
-		{name: "evicted mid-turn", pod: evicted("memory")},
-		{name: "OOM-killed mid-turn", pod: oom},
+		{name: "evicted mid-turn", pod: evicted("memory"), wantPrompt: chatsession.ResumePromptNodeMemory},
+		{name: "OOM-killed mid-turn", pod: oom, wantPrompt: chatsession.ResumePromptMemory},
 		{name: "evicted with the budget spent", pod: evicted("memory"), spent: true, wantReason: "Evicted: memory"},
 		{name: "OOM-killed while idle", pod: oom, idle: true, wantReason: "OOMKilled (exit 137)"},
 		{name: "evicted for disk", pod: evicted("ephemeral-storage"), wantReason: "Evicted: ephemeral-storage"},
@@ -150,7 +151,7 @@ func TestFailCliPodLostToMemory(t *testing.T) {
 				}
 				return
 			}
-			if len(got.Status.PendingPrompts) != 1 || got.Status.PendingPrompts[0].Prompt != chatsession.ResumePromptMemory || !pendingDeliveryWake(&got) {
+			if len(got.Status.PendingPrompts) != 1 || got.Status.PendingPrompts[0].Prompt != tc.wantPrompt || !pendingDeliveryWake(&got) {
 				t.Fatalf("got %s with prompts %+v, want one memory resume prompt that wakes it", got.Status.Phase, got.Status.PendingPrompts)
 			}
 		})

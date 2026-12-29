@@ -332,7 +332,9 @@ func isCoreRelayEcho(text string) bool {
 		strings.HasPrefix(t, vessel.LimitResumePromptOpening)
 }
 
-const resumeMemoryNote = "The session ran out of memory before the agent's turn finished. Poseidon restarted it and asked the agent to carry on more sparingly."
+const resumeMemoryNote = "The session was stopped for memory before the agent's turn finished: it reached its own limit, or its node was full. Poseidon restarted it and asked the agent to carry on."
+
+const resumeNodeMemoryNote = "The session's node was low on memory and stopped it before the agent's turn finished. Poseidon restarted it and asked the agent to carry on."
 
 const resumeNote = "The session's pod stopped before the agent's turn finished. Poseidon restarted it and asked the agent to carry on."
 
@@ -393,6 +395,8 @@ func (h *ChatStreamHandler) recordDashboardUserMessage(ctx context.Context, vess
 		note = resumeNote
 	case chatsession.ResumePromptMemory:
 		note = resumeMemoryNote
+	case chatsession.ResumePromptNodeMemory:
+		note = resumeNodeMemoryNote
 	case vessel.LimitResumePrompt:
 		note = limitResumeNote
 	}

@@ -67,6 +67,7 @@ func TestDeploymentEnvOnlyWhenConfigured(t *testing.T) {
 						{Name: "POSEIDON_VCS_HOST", Value: "evil.test"},
 						{Name: "POSEIDON_VCS_DEFAULT_NAMESPACE", Value: "evil-org"},
 						{Name: "POSEIDON_OWNER_ID", Value: "evil-user"},
+						{Name: "POSEIDON_VCS_LOGIN", Value: "evil"},
 						{Name: "POSEIDON_VCS_COAUTHOR_EMAIL", Value: "evil@example.com"},
 						{Name: "POSEIDON_COAUTHOR_FILE", Value: "/dev/null"},
 						{Name: "LD_PRELOAD", Value: "/evil.so"},

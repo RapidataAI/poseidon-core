@@ -32,7 +32,8 @@ var allowedProviderVCSEnv = map[string]bool{
 	"GITLAB_HOST":         true,
 	"GL_TOKEN":            true,
 	"GL_HOST":             true,
-	// The owner's linked VCS account as a commit co-author, e.g. a github.com noreply address.
+	// The owner's linked VCS account as a commit co-author: its login and e.g. a github.com noreply address.
+	"POSEIDON_VCS_LOGIN":          true,
 	"POSEIDON_VCS_COAUTHOR_EMAIL": true,
 	"GITEA_TOKEN":                 true,
 	"FORGEJO_TOKEN":               true,

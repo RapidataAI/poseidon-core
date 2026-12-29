@@ -31,7 +31,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	poseidonv1alpha1 "github.com/RapidataAI/poseidon-core/api/v1alpha1"
-	"github.com/RapidataAI/poseidon-core/pkg/chatsession"
 	"github.com/RapidataAI/poseidon-core/pkg/harness"
 	"github.com/RapidataAI/poseidon-core/pkg/machineprofile"
 	"github.com/RapidataAI/poseidon-core/pkg/obs"
@@ -848,8 +847,8 @@ func (r *VesselReconciler) failCliPod(ctx context.Context, vessel *poseidonv1alp
 	if podLostToNode(pod) {
 		return r.sleepLostPod(ctx, vessel, obs.ReasonNodeLost, agentOOMKilledAt(pod))
 	}
-	if podLostToMemory(pod) {
-		resumed, err := r.resumeInterrupted(ctx, vessel, podFailureReason(pod), chatsession.ResumePromptMemory, agentOOMKilledAt(pod))
+	if prompt := memoryResumePrompt(pod); prompt != "" {
+		resumed, err := r.resumeInterrupted(ctx, vessel, podFailureReason(pod), prompt, agentOOMKilledAt(pod))
 		if err != nil || resumed {
 			return ctrl.Result{}, err
 		}

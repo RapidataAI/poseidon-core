@@ -10,8 +10,8 @@ import { RestartPrompt } from './RestartPrompt'
 import { useRestartGuard } from './restartGuard'
 import { word } from '@/lib/wording'
 
-// OOMBanner tells the reader this session's pod was stopped for running out of
-// memory. A standard session gets a one-click move to the high-memory machine.
+// OOMBanner tells the reader this session's pod was killed for memory. A
+// standard session gets a one-click move to the high-memory machine.
 export function OOMBanner({ session }: { session?: Session }) {
   const machines = useMachines().data
   const setMachine = useSetMachine()
@@ -46,8 +46,8 @@ export function OOMBanner({ session }: { session?: Session }) {
         <div className="min-w-0 flex-1">
           <span className="font-medium text-text-strong">{word('oom.title')}</span>{' '}
           {highmem
-            ? 'The session was stopped because it used more memory than this machine allows. Restart on a bigger machine to keep going.'
-            : 'The session was stopped because it used more memory than this machine allows.'}
+            ? 'The session reached its own limit, or the machine it shares with others was full. If this keeps happening, restart on a bigger machine.'
+            : 'The session reached its own limit, or the machine it shares with others was full.'}
         </div>
         {highmem && (
           <button
