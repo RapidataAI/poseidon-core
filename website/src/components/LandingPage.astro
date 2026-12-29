@@ -60,8 +60,20 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
   </footer>
 </div>
 <style>
+  @property --bleed {
+    syntax: '<length>';
+    inherits: true;
+    initial-value: 0px;
+  }
   .guide {
-    max-width: var(--page-width);
+    --bleed: max(0px, (100cqw - var(--page-width)) / 2);
+    margin-top: 0;
+    padding-inline: var(--bleed);
+  }
+  .guide :global(section),
+  .guide footer {
+    margin-inline: calc(-1 * var(--bleed));
+    padding-inline: calc(var(--side) + var(--bleed));
   }
   .engraving {
     --page-width: 1774px;

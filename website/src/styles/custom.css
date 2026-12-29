@@ -86,6 +86,7 @@ main:has(.engraving) .sl-container {
   margin: 0;
 }
 main:has(.engraving) .sl-markdown-content {
+  container-type: inline-size;
   margin: 0;
 }
 

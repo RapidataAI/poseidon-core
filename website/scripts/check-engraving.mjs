@@ -49,6 +49,13 @@ try {
     const actions = await page.locator('.actions').boundingBox();
     assert.equal(hero.width, width);
     assert.equal(hero.x, 0);
+    let bottom = hero.y + hero.height;
+    for (const band of await page.locator('.guide section, .guide footer').all()) {
+      const box = await band.boundingBox();
+      assert.deepEqual([box.x, box.width], [0, width], 'Homepage band stops short at ' + width);
+      assert.ok(Math.abs(box.y - bottom) < 1, 'Gap between homepage bands at ' + width);
+      bottom = box.y + box.height;
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await page.locator('.sea').evaluate(async (el) => {
       const image = new Image();
