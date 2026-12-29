@@ -751,7 +751,8 @@ no harness runs, and unset such a spawn is refused; resumes and splits keep thei
   session's own card (`moduleapi.Login`, `main` for the one its harness and model spend); the dashboard's
   module offers `loginSwitch` to switch one ([model-and-credentials](./model-and-credentials.md)).
 - **Reports.** `h.Agents().Reports(fn)` hears each `turn.ended` and `turn.failed` event of a vessel on the
-  module's harness: whether it ended the turn, its reason and error kind, and its `rateLimits` unread.
+  module's harness: whether it ended the turn, its reason and error kind, and its `rateLimits` unread. The first
+  subagent of an idle chat to fail on a usage limit is reported as a turn that ended on it.
 - **Send.** `h.Agents().Send(ctx, kind, owner, req)` sends a module's own request (say `acme`'s
   `/agent/acme/search`) to that kind's host with the key the owner's vessels would mount;
   core attaches it (`usercreds.Store.Send`) and refuses any other host before reading the key.

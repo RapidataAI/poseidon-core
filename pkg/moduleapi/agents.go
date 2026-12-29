@@ -148,7 +148,8 @@ type AgentMounts func(ctx context.Context, req AgentMountRequest, keys map[strin
 // AgentReport is an idle report from a vessel on one of the module's harnesses.
 type AgentReport struct {
 	Chat ChatRef
-	// Ended is the report that ended the chat's turn, not a repeat of one.
+	// Ended is the report that ended the chat's turn, not a repeat of one; or, with a usage limit's ErrorKind,
+	// the first subagent of an idle chat to die on it.
 	Ended bool
 	// Reason is how the turn ended ("completed", "error", "interrupted"); ErrorKind is the harness's own name for its error.
 	Reason, ErrorKind string

@@ -169,7 +169,8 @@ through to the directory's own scripts.
 | `turn.resumed` | | | busy, "Thinking…" |
 | `turn.ended` | `text`, `usage?`, `anchor?`, `reason?`, `detail?`, `backgroundTasks?` | `classify-turn` when no `reason`, the transcript snapshot, the respawn on changed secrets, the modules' Stop hooks, the terminal notification | the reply (its `anchor` the fork point, opaque, ≤256 bytes), idle with its reason and rate limits |
 | `turn.failed` | `error`, `detail?` | the terminal notification, the transcript snapshot | idle, reason `error`, rate limits |
-| `subagent.started`, `subagent.ended` | | | the subagent count |
+| `subagent.started` | | | the subagent count |
+| `subagent.ended` | `error?`, `detail?` when it failed | | the subagent count; an idle chat whose subagent failed on a usage limit is on that limit, with the rate limits |
 
 A question to the person is the tool `AskUserQuestion` (`harness.QuestionTool`) on every harness, whatever its CLI
 calls its own (OpenCode emits it too): input `{questions: [{question, header, multiSelect, options}]}`. A

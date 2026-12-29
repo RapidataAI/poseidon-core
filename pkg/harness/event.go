@@ -68,7 +68,7 @@ type EventData struct {
 	Usage json.RawMessage `json:"usage,omitempty"`
 	// Anchor is the reply's fork point, opaque to core, at most 256 bytes: turn.ended.
 	Anchor string `json:"anchor,omitempty"`
-	// Reason (completed|error|interrupted) and Detail: turn.ended; Detail also on turn.failed.
+	// Reason (completed|error|interrupted) and Detail: turn.ended; Detail also on turn.failed and a failed subagent.ended.
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
 	// BackgroundTasks is the work the turn left running: turn.ended.
@@ -84,7 +84,7 @@ type Decision struct {
 	Context  string `json:"context,omitempty"`
 }
 
-// EventPost is the body of POST /agent/events. RateLimits rides a turn.ended or turn.failed.
+// EventPost is the body of POST /agent/events. RateLimits rides a turn.ended, a turn.failed or a failed subagent.ended.
 type EventPost struct {
 	Event      Event           `json:"event"`
 	SessionKey string          `json:"sessionKey,omitempty"`

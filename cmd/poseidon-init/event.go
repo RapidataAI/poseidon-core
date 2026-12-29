@@ -528,6 +528,10 @@ func (ev *pendingEvent) wirePost() harness.EventPost {
 		post.RateLimits = freshRateLimits()
 	case harness.TurnFailed:
 		post.RateLimits = freshRateLimits()
+	case harness.SubagentEnded:
+		if d.Error != "" {
+			post.RateLimits = freshRateLimits()
+		}
 	}
 	d.Detail = cutHead(d.Detail, 400)
 	post.Data = d

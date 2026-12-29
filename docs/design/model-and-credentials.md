@@ -168,6 +168,11 @@ of at most 24 h, a reset inside the window, an unprofiled vessel and no auto-res
 the chat, a new turn, a login switch, a reassign, a Failed or board-Done vessel cancels it. The dashboard's
 status pill shows "Usage limit · continues 14:02".
 
+A background subagent that dies on the limit after its chat's turn ended does the same, once however many die.
+Claude Code fires `StopFailure`, not `SubagentStop`, for a failed subagent, with its `agent_id` in the payload; the
+hook sends that as `subagent.ended` with the error, never as the chat's own `turn.failed`. While the chat is busy
+the report only lowers the count, since its own next request hits the limit.
+
 ## A session lists every agent login its vessel mounts
 
 One session's own card (`GET /api/sessions/{id}` and every mutation reply) carries `logins`: one row per

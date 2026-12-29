@@ -49,7 +49,8 @@ type ActivityRequest struct {
 	// State is busy, idle or waiting, or subagent-start or subagent-stop, which move a counter instead.
 	State      string `json:"state"`
 	SessionKey string `json:"sessionKey,omitempty"`
-	// Reason (completed, error, interrupted), Detail and ErrorKind describe how an idle report's turn ended.
+	// Reason (completed, error, interrupted), Detail and ErrorKind describe how an idle report's turn ended;
+	// ErrorKind on a subagent-stop is the error that subagent died on.
 	Reason    string `json:"reason,omitempty"`
 	Detail    string `json:"detail,omitempty"`
 	ErrorKind string `json:"errorKind,omitempty"`
@@ -68,7 +69,7 @@ const maxTurnDetail = 500
 func (h *ActivityStore) record(ctx context.Context, v *poseidonv1alpha1.Vessel, req ActivityRequest) error {
 	// A subagent report adjusts a counter, not the turn state, record or unread flag.
 	if delta, ok := subagentDelta(req.State); ok {
-		return h.adjustSubagents(ctx, v, strings.TrimSpace(req.SessionKey), delta)
+		return h.adjustSubagents(ctx, v, strings.TrimSpace(req.SessionKey), delta, req)
 	}
 	var state poseidonv1alpha1.VesselActivity
 	switch req.State {
@@ -192,11 +193,21 @@ func subagentDelta(state string) (int32, bool) {
 //
 // It also refreshes LastActivityTime, exactly as a busy report does — the
 // subagents are the turn now, so the idle timer must not run against them.
-func (h *ActivityStore) adjustSubagents(ctx context.Context, v *poseidonv1alpha1.Vessel, key string, delta int32) error {
-	_, err := h.patchChat(ctx, v, key, func(cur *poseidonv1alpha1.Vessel, chat string) {
+//
+// The first one to die on a usage limit while its chat is idle puts the chat on that limit, as the chat's own
+// turn would: nothing else is left to hit it. A busy chat hits the limit itself.
+func (h *ActivityStore) adjustSubagents(ctx context.Context, v *poseidonv1alpha1.Vessel, key string, delta int32,
+	req ActivityRequest) error {
+	var limited bool
+	recorded, err := h.patchChat(ctx, v, key, func(cur *poseidonv1alpha1.Vessel, chat string) {
 		now := metav1.Now()
 		cur.AdjustSubagents(chat, delta, now)
 		cur.Status.LastActivityTime = &now
+		c, _ := cur.Chat(chat)
+		limited = delta < 0 && limitErrorKinds[req.ErrorKind] && c.Activity == poseidonv1alpha1.VesselActivityIdle && c.Limit == ""
+		if limited {
+			cur.SetLimit(chat, req.ErrorKind)
+		}
 	})
 	if errors.Is(err, errNoChatInPane) {
 		slog.WarnContext(ctx, "activity: no chat runs in this pane", "vessel", v.Name, "pane", key)
@@ -204,6 +215,14 @@ func (h *ActivityStore) adjustSubagents(ctx context.Context, v *poseidonv1alpha1
 	}
 	if err != nil {
 		return fmt.Errorf("adjust subagents: %w", err)
+	}
+	if limited {
+		if limit := h.Agents.Report(ctx, string(v.Spec.Harness), moduleapi.AgentReport{
+			Chat: moduleapi.ChatRef{Vessel: v.Name, SessionKey: key}, Ended: true,
+			Reason: string(poseidonv1alpha1.VesselTurnError), ErrorKind: req.ErrorKind, RateLimits: req.RateLimits,
+		}); limit != nil {
+			h.scheduleLimitResume(ctx, recorded, key, *limit, time.Now())
+		}
 	}
 	slog.DebugContext(ctx, "activity: subagents adjusted", "vessel", v.Name, "delta", delta, "session", key)
 	return nil

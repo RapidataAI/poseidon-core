@@ -19,7 +19,7 @@
 -- data/.claude/rules/2-user-ada.md (0444, 5 bytes) --
 mine
 
--- data/.claude/settings.json (0644, 5565 bytes) --
+-- data/.claude/settings.json (0644, 5734 bytes) --
 {
   "autoCompactWindow": 1000000,
   "autoDreamEnabled": false,
@@ -130,7 +130,7 @@ mine
       {
         "hooks": [
           {
-            "command": "jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.failed",
+            "command": "in=\"$(jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}')\"; event=\"$(printf '%s' \"$in\" | jq -r 'if (.agent_id // \"\") == \"\" then \"turn.failed\" else \"subagent.ended\" end')\"; printf '%s' \"$in\" | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event \"${event:-turn.failed}\"",
             "type": "command"
           }
         ]
@@ -243,7 +243,7 @@ paths:
 -- data/workspace/.claude/skills/shown -> $ROOT/packs/platform/skills/shown --
 -- data/workspace/.mcp.json (0644, 45 bytes) --
 {"mcpServers":{"playwright":{},"Example":{}}}
--- home/.claude/settings.json (0644, 5565 bytes) --
+-- home/.claude/settings.json (0644, 5734 bytes) --
 {
   "autoCompactWindow": 1000000,
   "autoDreamEnabled": false,
@@ -354,7 +354,7 @@ paths:
       {
         "hooks": [
           {
-            "command": "jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.failed",
+            "command": "in=\"$(jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}')\"; event=\"$(printf '%s' \"$in\" | jq -r 'if (.agent_id // \"\") == \"\" then \"turn.failed\" else \"subagent.ended\" end')\"; printf '%s' \"$in\" | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event \"${event:-turn.failed}\"",
             "type": "command"
           }
         ]
