@@ -1,15 +1,33 @@
 #!/usr/bin/env bash
 # Refuses a push to a repository's main or master: changes reach it through a pull request a person merges.
-# A repo named with POSEIDON_AGENT_REPO_PREFIX (default agent-) is the agent's own scratch repo and may.
+# Exempt: the agent's scratch repos (POSEIDON_AGENT_REPO_PREFIX, default agent-) and each exact host/owner/name in
+# PUSH_TO_MAIN_REPOS, which has no POSEIDON_ prefix because a personal env var may not carry one.
 url="${2:-}"
 name="${url%.git}"
 name="${name##*[:/]}"
 prefix="${POSEIDON_AGENT_REPO_PREFIX-agent-}"
 [[ -n "$prefix" && "$name" == "$prefix"* ]] && exit 0
+
+# host/owner/name of an https, ssh or scp-style URL, without credentials; empty for anything else.
+repo=""
+if [[ "$url" =~ ^(https|ssh)://([^/@]*@)?([^/@]+)/(.+)$ ]]; then
+    repo="${BASH_REMATCH[3]}/${BASH_REMATCH[4]%.git}"
+elif [[ "$url" =~ ^([^/@:]+@)?([^/@:]+):([^/].*)$ && "$url" != *://* ]]; then
+    repo="${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
+fi
+if [[ "$repo" == */*/* ]]; then
+    read -r -d '' -a allowed <<<"${PUSH_TO_MAIN_REPOS//,/ }"
+    for entry in "${allowed[@]}"; do
+        [[ "$repo" == "$entry" ]] && exit 0
+    done
+fi
+
 while read -r _ _ remote_ref _; do
     case "$remote_ref" in
     refs/heads/main | refs/heads/master)
         echo "poseidon: refusing to push to ${remote_ref#refs/heads/} of $name; push a branch and open a pull request." >&2
+        [[ "$repo" == */*/* ]] &&
+            echo "poseidon: only if the session's owner asks for direct pushes here: they add $repo to their personal env var PUSH_TO_MAIN_REPOS (space-separated) in Settings, What sessions get." >&2
         exit 1
         ;;
     esac
