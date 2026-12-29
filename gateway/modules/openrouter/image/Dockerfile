@@ -8,7 +8,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # OpenCode (MIT) for the openrouter module: re-verify docs/design/opencode-harness.md's delivery path on bump.
 # renovate: datasource=github-releases depName=sst/opencode extractVersion=^v(?<version>.+)$
-ARG OPENCODE_VERSION=2.6.7
+ARG OPENCODE_VERSION=2.7.0
 RUN case "$(dpkg --print-architecture)" in \
          amd64) OC_ARCH="x64" ;; \
          arm64) OC_ARCH="arm64" ;; \
