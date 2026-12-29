@@ -189,7 +189,7 @@ func (h *EventsHandler) record(ctx context.Context, v *poseidonv1alpha1.Vessel, 
 	case harness.SubagentStarted:
 		return activity(ActivityRequest{State: "subagent-start"})
 	case harness.SubagentEnded:
-		return activity(ActivityRequest{State: "subagent-stop"})
+		return activity(ActivityRequest{State: "subagent-stop", ErrorKind: d.Error, RateLimits: p.RateLimits})
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/RapidataAI/poseidon-core/gateway/internal/extpoints"
 	"github.com/RapidataAI/poseidon-core/gateway/internal/vessel"
 	"github.com/RapidataAI/poseidon-core/pkg/chatsession"
+	"github.com/RapidataAI/poseidon-core/pkg/harness"
 	"github.com/RapidataAI/poseidon-core/pkg/moduleapi"
 	"github.com/RapidataAI/poseidon-core/pkg/obs"
 )
@@ -490,9 +491,12 @@ func (f *fakeNotes) Note(_ context.Context, _ moduleapi.ChatRef, text string, _ 
 
 // A limit the harness names is continued after its reset only for a window of at most a day, a reset
 // inside it, an unprofiled vessel and no auto-resume within half a window; the next turn cancels it.
+// A subagent that stopped on the limit does the same for its idle chat, once however many stop, and never for a
+// chat whose own turn still runs.
 func TestActivity_SchedulesTheLimitResume(t *testing.T) {
 	now := time.Now()
 	reset := now.Add(time.Hour).Truncate(time.Second)
+	const handedOff = `{"state":"idle","reason":"completed","backgroundTasks":1}`
 	five := &moduleapi.UsageLimit{ResetsAt: reset, Window: 5 * time.Hour}
 	for _, tc := range []struct {
 		name      string
@@ -501,20 +505,30 @@ func TestActivity_SchedulesTheLimitResume(t *testing.T) {
 		profile   string
 		resumedAt time.Time
 		phase     poseidonv1alpha1.VesselPhase
-		want      bool
+		// parent is the chat's last report before a subagent stops; "" ends the chat's own turn on errorKind.
+		parent string
+		want   bool
 	}{
-		{"the 5-hour window", five, "rate_limit", "", time.Time{}, "", true},
-		{"a window resumed a full window ago", five, "rate_limit", "", now.Add(-4 * time.Hour), "", true},
-		{"the weekly window", &moduleapi.UsageLimit{ResetsAt: reset, Window: 7 * 24 * time.Hour}, "rate_limit", "", time.Time{}, "", false},
+		{"the 5-hour window", five, "rate_limit", "", time.Time{}, "", "", true},
+		{"a window resumed a full window ago", five, "rate_limit", "", now.Add(-4 * time.Hour), "", "", true},
+		{"the weekly window", &moduleapi.UsageLimit{ResetsAt: reset, Window: 7 * 24 * time.Hour}, "rate_limit", "", time.Time{}, "", "", false},
 		{"a reset past its window", &moduleapi.UsageLimit{ResetsAt: now.Add(6 * time.Hour), Window: 5 * time.Hour},
-			"rate_limit", "", time.Time{}, "", false},
+			"rate_limit", "", time.Time{}, "", "", false},
 		{"a reset already past", &moduleapi.UsageLimit{ResetsAt: now.Add(-time.Minute), Window: 5 * time.Hour},
-			"rate_limit", "", time.Time{}, "", false},
-		{"resumed within half a window", five, "rate_limit", "", now.Add(-time.Hour), "", false},
-		{"a profiled vessel", five, "rate_limit", "triage", time.Time{}, "", false},
-		{"no limit named", nil, "rate_limit", "", time.Time{}, "", false},
-		{"a turn not ended on a limit", five, "overloaded", "", time.Time{}, "", false},
-		{"a vessel no longer running", five, "rate_limit", "", time.Time{}, poseidonv1alpha1.VesselPhaseSleeping, false},
+			"rate_limit", "", time.Time{}, "", "", false},
+		{"resumed within half a window", five, "rate_limit", "", now.Add(-time.Hour), "", "", false},
+		{"a profiled vessel", five, "rate_limit", "triage", time.Time{}, "", "", false},
+		{"no limit named", nil, "rate_limit", "", time.Time{}, "", "", false},
+		{"a turn not ended on a limit", five, "overloaded", "", time.Time{}, "", "", false},
+		{"a vessel no longer running", five, "rate_limit", "", time.Time{}, poseidonv1alpha1.VesselPhaseSleeping, "", false},
+		{"a subagent of an idle chat", five, "rate_limit", "", time.Time{}, "", handedOff, true},
+		{"a subagent on the weekly window", &moduleapi.UsageLimit{ResetsAt: reset, Window: 7 * 24 * time.Hour},
+			"rate_limit", "", time.Time{}, "", handedOff, false},
+		{"a subagent, resumed within half a window", five, "rate_limit", "", now.Add(-time.Hour), "", handedOff, false},
+		{"a subagent of a profiled vessel", five, "rate_limit", "triage", time.Time{}, "", handedOff, false},
+		{"a subagent that failed otherwise", five, "overloaded", "", time.Time{}, "", handedOff, false},
+		{"a subagent that finished", five, "", "", time.Time{}, "", handedOff, false},
+		{"a subagent of a busy chat", five, "rate_limit", "", time.Time{}, "", `{"state":"busy"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			self := vesDashboard("dash-limit", "dash-limit-auth")
@@ -539,7 +553,20 @@ func TestActivity_SchedulesTheLimitResume(t *testing.T) {
 			var notes fakeNotes
 			handler := &ActivityStore{Router: h.router, Chats: &fakeTurnRecorder{}, Agents: reg, Notes: &notes}
 			serveActivityTo(t, h, handler, "dash-limit", `{"state":"busy"}`)
-			serveActivityTo(t, h, handler, "dash-limit", `{"state":"idle","reason":"error","errorKind":"`+tc.errorKind+`"}`)
+			limitHit := func() {
+				if tc.parent == "" {
+					serveActivityTo(t, h, handler, "dash-limit", `{"state":"idle","reason":"error","errorKind":"`+tc.errorKind+`"}`)
+					return
+				}
+				if err := (&EventsHandler{Activity: handler}).record(t.Context(), ptr(readActivity(t, h.client, "dash-limit")),
+					harness.EventPost{Event: harness.SubagentEnded, Data: harness.EventData{Error: tc.errorKind}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.parent != "" {
+				serveActivityTo(t, h, handler, "dash-limit", tc.parent)
+			}
+			limitHit()
 			got := chatOf(readActivity(t, h.client, "dash-limit"), ownChat).LimitResumeAt
 			if (got != nil) != tc.want || (len(notes) == 1) != tc.want {
 				t.Fatalf("limitResumeAt = %v, notes %q; want scheduled %v", got, notes, tc.want)
@@ -547,9 +574,9 @@ func TestActivity_SchedulesTheLimitResume(t *testing.T) {
 			if tc.want && !got.Equal(&metav1.Time{Time: reset.Add(limitResumeGrace)}) {
 				t.Fatalf("limitResumeAt = %v, want the reset plus the grace", got)
 			}
-			serveActivityTo(t, h, handler, "dash-limit", `{"state":"idle","reason":"error","errorKind":"`+tc.errorKind+`"}`)
-			if again := chatOf(readActivity(t, h.client, "dash-limit"), ownChat).LimitResumeAt; (again != nil) != tc.want {
-				t.Fatalf("limitResumeAt = %v after a retried idle report, want it kept", again)
+			limitHit()
+			if again := chatOf(readActivity(t, h.client, "dash-limit"), ownChat).LimitResumeAt; (again != nil) != tc.want || (len(notes) == 1) != tc.want {
+				t.Fatalf("limitResumeAt = %v, notes %q after a second report, want the first kept", again, notes)
 			}
 			serveActivityTo(t, h, handler, "dash-limit", `{"state":"busy"}`)
 			if got := chatOf(readActivity(t, h.client, "dash-limit"), ownChat).LimitResumeAt; got != nil {

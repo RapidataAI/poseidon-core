@@ -37,7 +37,7 @@ const (
 	maxResumedWindow = 24 * time.Hour
 )
 
-// limitResumeAt is when a chat that ended its turn on limit should go on, false when it should not: a
+// limitResumeAt is when a chat stopped by limit should go on, false when it should not: a
 // profiled vessel, a window past maxResumedWindow, a reset outside the window, or a second wake within
 // half a window of the last, which bounds a vessel that misreports its own limit.
 func limitResumeAt(v *poseidonv1alpha1.Vessel, c poseidonv1alpha1.VesselChat, limit moduleapi.UsageLimit,

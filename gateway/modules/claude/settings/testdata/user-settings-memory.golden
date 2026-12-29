@@ -28,7 +28,7 @@
 -- data/.claude/rules/2-user-ada.md (0444, 5 bytes) --
 mine
 
--- data/.claude/settings.json (0644, 5590 bytes) --
+-- data/.claude/settings.json (0644, 5759 bytes) --
 {
   "autoCompactEnabled": false,
   "autoCompactWindow": 400000,
@@ -142,7 +142,7 @@ mine
       {
         "hooks": [
           {
-            "command": "jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.failed",
+            "command": "in=\"$(jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}')\"; event=\"$(printf '%s' \"$in\" | jq -r 'if (.agent_id // \"\") == \"\" then \"turn.failed\" else \"subagent.ended\" end')\"; printf '%s' \"$in\" | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event \"${event:-turn.failed}\"",
             "type": "command"
           }
         ]
@@ -256,7 +256,7 @@ a rule the user wrote
 {"mcpServers":{"playwright":{},"Example":{}}}
 -- home/.claude/.credentials.json (0600, 2 bytes) --
 {}
--- home/.claude/settings.json (0644, 5590 bytes) --
+-- home/.claude/settings.json (0644, 5759 bytes) --
 {
   "autoCompactEnabled": false,
   "autoCompactWindow": 400000,
@@ -370,7 +370,7 @@ a rule the user wrote
       {
         "hooks": [
           {
-            "command": "jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}' | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event turn.failed",
+            "command": "in=\"$(jq -c '. + {error: (.error // \"\" | tostring), detail: ((.last_assistant_message // .error_details // .error // \"\") | tostring | .[0:400])}')\"; event=\"$(printf '%s' \"$in\" | jq -r 'if (.agent_id // \"\") == \"\" then \"turn.failed\" else \"subagent.ended\" end')\"; printf '%s' \"$in\" | POSEIDON_WORKDIR=\"$CLAUDE_PROJECT_DIR\" \"${POSEIDON_BIN:-/opt/poseidon/bin}\"/poseidon-event \"${event:-turn.failed}\"",
             "type": "command"
           }
         ]
