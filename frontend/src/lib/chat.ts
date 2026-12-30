@@ -31,7 +31,7 @@ export function goneNotice(gone: ChatHostGone, action?: string): string {
       ? 'This chat was deleted, so its workspace was torn down — it can no longer receive messages.'
       : word('gone.notice')
   return action
-    ? `${what} Use “${action}” above to continue this conversation in a new chat.`
+    ? `${what} Use “${action}” above to continue this conversation.`
     : `${what} The conversation stays here for reference; start a new chat to continue.`
 }
 

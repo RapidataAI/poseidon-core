@@ -863,7 +863,7 @@ async function handle(req: Connect.IncomingMessage, res: ServerResponse, st: Moc
     const restorable = reaped || !!c?.ownerEmail
     if (seg[3] === 'restore' && m === 'POST') {
       if (!c || !restorable) return json(res, 409, { error: 'not_restorable', message: 'nothing to restore' })
-      return json(res, 201, restoreChat(st, c, !!c.ownerEmail))
+      return json(res, 201, !c.ownerEmail && !c.archived ? resumeVessel(st, c) : restoreChat(st, c, !!c.ownerEmail))
     }
     // The payout-cron chat ran on another model, so its gone header names the one the transcripts module recorded.
     const agent = c?.vessel === 'ves-payout-cron'
@@ -1209,6 +1209,30 @@ export function createSession(st: MockState, body: Body): MockSession {
     setActivity(s, chatId, 'idle', undefined)
   }, 1600)
   return s
+}
+
+// resumeVessel mirrors the transcripts module on the viewer's own expired chat: its vessel is created under its old
+// name a moment later, then boots, and a note in the same chat says it is back.
+function resumeVessel(st: MockState, from: Chat): { vessel: string; chatId: string } {
+  const name = from.vessel!
+  setTimeout(() => {
+    const now = new Date().toISOString()
+    const s = {
+      name, summary: from.title ?? name, mode: 'cli' as const, phase: '' as Session['phase'], ready: false, chat: from.id,
+      ownerName: st.user.name, ownerEmail: st.user.email, createdAt: now, lastActive: now,
+    }
+    st.sessions.unshift(s)
+    setTimeout(() => {
+      Object.assign(s, { phase: 'Running', ready: true })
+      const messages = (st.messages[from.id] ??= [])
+      messages.push({
+        role: 'system', seq: messages.length, createdAt: new Date().toISOString(), origin: 'action',
+        text: 'This chat is back. Its agent remembers the conversation up to its last finished turn; its workspace starts empty, without the repositories and uncommitted work it had.',
+        action: { kind: 'transcripts.restored', url: '', label: '' },
+      })
+    }, 6000)
+  }, 3000)
+  return { vessel: name, chatId: from.id }
 }
 
 // restoreChat mirrors the transcripts module: a new idle session whose chat opens on the old

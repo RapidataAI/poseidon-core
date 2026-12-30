@@ -123,6 +123,19 @@ func (q *Queries) ResumableVessel(ctx context.Context, name string) (ResumableVe
 	return i, err
 }
 
+const spawnFailure = `-- name: SpawnFailure :one
+SELECT COALESCE((SELECT spawn_error FROM vessels
+  WHERE name = $1 AND spawn_spec IS NOT NULL AND spawn_applied_at IS NULL), '')::text
+`
+
+// Why a vessel's requested spawn has not been applied, "" while nothing failed.
+func (q *Queries) SpawnFailure(ctx context.Context, name string) (string, error) {
+	row := q.db.QueryRow(ctx, spawnFailure, name)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const vesselChatKeys = `-- name: VesselChatKeys :many
 SELECT id, source, external_key FROM chats WHERE vessel = $1 ORDER BY created_at
 `

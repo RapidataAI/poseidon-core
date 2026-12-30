@@ -21,6 +21,8 @@ export interface TranscriptStatus {
   restorable: boolean
   // Their own chat, restorable once its still-existing vessel is gone.
   pending: boolean
+  // No snapshot restores it: the new agent starts from the chat's recorded messages instead.
+  fromMessages?: boolean
 }
 
 export interface RestoredChat {

@@ -24,6 +24,11 @@ UPDATE vessels SET spawn_applied_at = now(), spawn_error = NULL WHERE name = $1;
 -- Records a failed apply; attempts reaching the cap parks the request.
 UPDATE vessels SET spawn_attempts = @attempts, spawn_error = @error WHERE name = @name;
 
+-- name: SpawnFailure :one
+-- Why a vessel's requested spawn has not been applied, "" while nothing failed.
+SELECT COALESCE((SELECT spawn_error FROM vessels
+  WHERE name = @name AND spawn_spec IS NOT NULL AND spawn_applied_at IS NULL), '')::text;
+
 -- name: ResumableVessel :one
 -- A gone vessel's owner and its last spawn request (NULL for one the dashboard created directly).
 SELECT v.owner_id::text AS owner_id, v.spawn_spec FROM vessels v

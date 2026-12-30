@@ -20,7 +20,7 @@ Poseidon's web dashboard names vessel lifecycle states as the Kubernetes CRD, HT
 | **Failed** | A vessel whose pod crashed; its transcript survives. | Dashboard badge for `status.phase: Failed` |
 | **Out of memory** | A vessel whose pod was killed for exceeding its memory limit (`OOMKilled`). | Dashboard OOM state |
 | **Expired** | A vessel whose pod and PVC were removed after retention expired. | Deleted CR + PVC; chat history remains |
-| **Restore** | Bringing an Expired chat back from archived transcripts (`transcripts` module + blob bucket). Does not restore uncommitted files from the deleted disk. | **Restore chat** on Expired chats |
+| **Restore** | Bringing an Expired chat back from archived transcripts, or from its messages when no archive restores it (`transcripts` module + blob bucket). Does not restore uncommitted files from the deleted disk. | **Restore chat** on Expired chats |
 | **Fleet** | The child vessels spawned by a task decomposition (`splits` module). | Child vessels linked under a flagship |
 | **Flagship** | The parent vessel coordinating a fleet of child vessels. | Root/conductor vessel in a split tree |
 

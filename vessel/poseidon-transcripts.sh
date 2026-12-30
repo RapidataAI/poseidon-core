@@ -74,9 +74,11 @@ snapshot_now() {
 restore_in_place() {
     # Without registry entries the chat streamer baselines each transcript at its end; with the old
     # ones it would relay every turn since the pane last registered into the chat again.
-    if ! tar -C "$DATA_DIR" --skip-old-files --exclude=.poseidon-chat-stream.d -xzf "$1" 2>/dev/null; then
+    # Listed first, because half a conversation is worse than its messages.
+    if ! tar -tzf "$1" >/dev/null 2>&1 ||
+        ! tar -C "$DATA_DIR" --skip-old-files --exclude=.poseidon-chat-stream.d -xzf "$1" 2>/dev/null; then
         log "restore: could not unpack this vessel's transcripts"
-        return 0
+        return 1
     fi
     rm -f "$DATA_DIR/.poseidon-initial-prompt"
     # The booted marker makes boot pre skip its first-run seeding, so the harness redoes what it needs.
@@ -85,28 +87,87 @@ restore_in_place() {
     log "restored this vessel's transcripts in place"
 }
 
+# restore_scope is what the download whose headers are $1 holds: vessel, messages, or "" for one chat to fork.
+restore_scope() { sed -n 's/^x-poseidon-restore-scope: *//Ip' "$1" | tr -d '\r'; }
+
+# stage_salvage_prompt makes the chat's recorded messages the agent's first prompt, in place of the opening one.
+stage_salvage_prompt() {
+    [[ -s "$1" ]] && cp "$1" "$DATA_DIR/.poseidon-initial-prompt" || return 1
+    touch "$DATA_DIR/.poseidon-prompt-seeded"
+    log "restored the chat from its recorded messages"
+}
+
+# restore_from_messages asks for the chat's messages after its own conversation would not come back. An older
+# gateway ignores the query and sends the archive again, so the scope decides.
+restore_from_messages() {
+    local code
+    code="$("$API" "/agent/transcripts/restore?from=messages" -D "$1/headers" -o "$1/messages" --max-time 300 \
+        -w '%{http_code}' 2>/dev/null)"
+    [[ "$code" == 200 && "$(restore_scope "$1/headers")" == messages ]] && stage_salvage_prompt "$1/messages" && return 0
+    log "restore: no recorded messages either (HTTP ${code:-none})"
+    say_blank "Neither this chat's archived conversation nor its messages could be read, so its agent starts with no memory of it."
+}
+
+# say_blank tells the chat, not only the pod log, that its agent starts without an earlier conversation.
+say_blank() {
+    jq -n --arg text "$1" '{text: $text}' | "$API" /agent/chat/command -X POST -H 'Content-Type: application/json' \
+        --data-binary @- --max-time 10 >/dev/null 2>&1 || true
+}
+
+# download fetches this vessel's restore into $1, again when the gateway fails or the archive arrives broken,
+# and prints the last HTTP code; a broken archive prints 200, and unpacking it then falls back to the messages.
+download() {
+    local code="" try
+    for try in 1 2 3; do
+        ((try > 1)) && sleep "$((try * ${POSEIDON_RESTORE_RETRY_S:-2}))"
+        code="$("$API" /agent/transcripts/restore -D "$1/headers" -o "$1/download" --max-time 900 -w '%{http_code}' 2>/dev/null)"
+        case "$code" in
+            200) [[ "$(restore_scope "$1/headers")" == messages ]] || tar -tzf "$1/download" >/dev/null 2>&1 || continue ;;
+            5?? | 000 | "") continue ;;
+        esac
+        break
+    done
+    printf '%s' "$code"
+}
+
 # restore unpacks the snapshot the gateway names for this vessel: its own, put back in place, or
-# another vessel's chat, marked as the base session's fork source; nothing to restore is a 204.
+# another vessel's chat, marked as the base session's fork source, else that chat's recorded messages
+# as the first prompt; nothing to restore is a 204.
 restore() {
     api_ready || return 0
     local stage code key staged
     stage="$(mktemp -d "$DATA_DIR/.poseidon-restore.XXXXXX")" || return 0
     # shellcheck disable=SC2064 # expand now: $stage is local
     trap "rm -rf '$stage'" RETURN
-    code="$("$API" /agent/transcripts/restore -D "$stage/headers" -o "$stage/snapshot.tar.gz" \
-        --max-time 900 -w '%{http_code}' 2>/dev/null)"
-    [[ "$code" == 200 ]] || { [[ "$code" == 204 || "$code" == 404 ]] || log "restore failed (HTTP ${code:-none})"; return 0; }
-    if [[ "$(sed -n 's/^x-poseidon-restore-scope: *//Ip' "$stage/headers" | tr -d '\r')" == vessel ]]; then
-        restore_in_place "$stage/snapshot.tar.gz"
-        return 0
-    fi
+    code="$(download "$stage")"
+    case "$code" in
+        200) ;;
+        204 | 404) return 0 ;;
+        *)
+            log "restore failed (HTTP ${code:-none})"
+            say_blank "The archive of earlier conversations could not be reached (HTTP ${code:-none}), so this chat's agent starts without any earlier conversation."
+            return 0
+            ;;
+    esac
+    case "$(restore_scope "$stage/headers")" in
+        vessel)
+            restore_in_place "$stage/download" || restore_from_messages "$stage"
+            return 0
+            ;;
+        messages)
+            stage_salvage_prompt "$stage/download"
+            return 0
+            ;;
+    esac
     key="$(sed -n 's/^x-poseidon-restore-session-key: *//Ip' "$stage/headers" | tr -d '\r')"
-    if ! { mkdir "$stage/x" && tar -C "$stage/x" -xzf "$stage/snapshot.tar.gz"; }; then
+    if ! { mkdir "$stage/x" && tar -C "$stage/x" -xzf "$stage/download"; }; then
         log "restore: bad archive"
+        restore_from_messages "$stage"
         return 0
     fi
     if ! staged="$(run_harness_restore fork "$stage/x" "$key")"; then
         log "restore: harness ${POSEIDON_HARNESS:-} has no conversation for session '${key}'"
+        restore_from_messages "$stage"
         return 0
     fi
     log "restored ${staged:-the conversation} for the first launch"
