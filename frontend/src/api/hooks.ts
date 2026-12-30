@@ -159,6 +159,13 @@ export function useSession(name: string | undefined, opts?: { spawning?: boolean
   })
 }
 
+// useSpawnFailure is why the vessel a chat asked for was never created, from the last useSession read. It must not
+// fetch: a refetch clears the 404 that shows the chat as gone.
+export function useSpawnFailure(name: string | undefined): string | undefined {
+  const error = useQueryClient().getQueryState(qk.session(name ?? '∅'))?.error
+  return error instanceof ApiError && error.code === 'spawn_failed' ? error.message : undefined
+}
+
 // invalidateLive refetches vessel state wherever it is shown: the session feeds and the
 // chat list, whose rows carry their own vessel's state.
 export function invalidateLive(qc: QueryClient) {

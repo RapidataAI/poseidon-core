@@ -1,16 +1,20 @@
-import { expect, it } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ApiError } from '@/api/client'
 import { useChat, useRemoveChatsLater, useSession } from '@/api/hooks'
 import type { Chat } from '@/api/types'
 import { chatHostGone, spawning } from '@/lib/chat'
+import { endRevival } from '@/lib/revivals'
+import { useResolvedChat } from '@/components/chat/useResolvedChat'
 import { flushAction } from '@/lib/pendingAction'
 import { stubFetchRoutes } from '@/test/fetch'
 import { renderWithProviders } from '@/test/utils'
 import { RestoreChatCard, RestoreChatSection } from './RestoreChatCard'
 
 const CHAT: Chat = { id: 'c1', source: 'dashboard', vessel: 'session-a', createdAt: '2026-10-01T10:00:00Z' }
+
+afterEach(() => ['session-a', 'session-new'].forEach(endRevival))
 
 function serve() {
   return stubFetchRoutes([
@@ -54,6 +58,18 @@ it('offers a deleted chat the restore in the transcript and the details panel', 
     </MemoryRouter>,
   )
   await waitFor(() => expect(screen.getAllByRole('button', { name: 'Restore chat' })).toHaveLength(2))
+})
+
+// A chat no snapshot holds still comes back, from its recorded messages, and says what the agent lacks.
+it('offers a chat without a snapshot the restore from its messages', async () => {
+  stubFetchRoutes([{ match: () => true, body: { snapshot: null, restorable: true, pending: false, fromMessages: true } }])
+  renderWithProviders(
+    <MemoryRouter>
+      <RestoreChatCard chat={CHAT} sessionKey="" gone="deleted" />
+    </MemoryRouter>,
+  )
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Restore chat' })).toBeTruthy())
+  expect(screen.getByText(/reads the messages here, not its tool calls/)).toBeTruthy()
 })
 
 it('restores a reaped chat and opens the new one', async () => {
@@ -154,4 +170,64 @@ it('lands a restore on a live chat without a reload', async () => {
   expect(screen.queryByText('reaped')).not.toBeInTheDocument()
   const status = calls.filter((c) => `${c.method} ${c.url}` === 'GET /api/transcripts/chats/c1')
   expect(status.length).toBeGreaterThan(1)
+})
+
+// The chat as ChatPage resolves it, on the route of a chat beside its vessel's own.
+function InPlace() {
+  const { chat, session, gone } = useResolvedChat('chat-1')
+  if (!chat) return null
+  return (
+    <>
+      <p>{gone ?? `live ${session?.phase || 'starting'}`}</p>
+      <RestoreChatCard chat={chat} session={session} sessionKey="chat-1" gone={gone} />
+    </>
+  )
+}
+
+function serveInPlace(session: (read: number) => unknown, missing = { error: 'not_found', message: '' }) {
+  let restored = 0
+  stubFetchRoutes([
+    {
+      match: (_u, init) => init?.method === 'POST',
+      respond: () => {
+        restored = 1
+        return json({ vessel: 'session-a', chatId: 'c1' }, 201)
+      },
+    },
+    { match: '/api/chats/chat-1', body: { ...CHAT, sessionKey: 'chat-1' } },
+    { match: '/api/sessions/session-a', respond: () => (restored ? session(restored++) : json(missing, 404)) },
+    { match: '/api/transcripts/', body: { snapshot: { updatedAt: CHAT.createdAt, size: 10, harness: 'claude' }, restorable: true } },
+  ])
+  renderWithProviders(
+    <MemoryRouter initialEntries={['/chat/chat-1']}>
+      <Routes>
+        <Route path="/chat/chat-1" element={<InPlace />} />
+        <Route path="/chat/session-a" element={<p>another chat</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+// The page already shows the chat and its vessel's 404 stopped the poll, so nothing but the restore can refresh it.
+it('shows a chat restored in place starting, then live, on the page it was restored from', async () => {
+  serveInPlace((n) =>
+    n === 1 ? json({ error: 'not_found' }, 404) : { name: 'session-a', phase: n < 3 ? '' : 'Running', ready: n >= 3 },
+  )
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore chat' }))
+  expect(await screen.findByText('Bringing this chat back…')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Restore chat' })).not.toBeInTheDocument()
+  expect(await screen.findByText('live Running', {}, { timeout: 9000 })).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByText('Bringing this chat back…')).not.toBeInTheDocument())
+  expect(screen.queryByText('another chat')).not.toBeInTheDocument()
+}, 12_000)
+
+it('says why a restored vessel failed to start', async () => {
+  serveInPlace(() => ({ name: 'session-a', phase: 'Failed', ready: false, failureReason: 'Evicted: memory' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore chat' }))
+  expect(await screen.findByText(/failed to start: Evicted: memory/)).toBeInTheDocument()
+})
+
+it('says why the vessel of a gone chat was never created', async () => {
+  serveInPlace(() => ({}), { error: 'spawn_failed', message: 'The vessel could not be started: quota' })
+  expect(await screen.findByText(/could not be started: quota/)).toBeInTheDocument()
 })

@@ -1,6 +1,7 @@
 import { ApiError } from '@/api/client'
 import { useChat, useChatRows, useSession } from '@/api/hooks'
 import type { Chat, Session } from '@/api/types'
+import { revivalSpawning, useRevival } from '@/lib/revivals'
 import { chatHost, chatHostGone, findChatByRouteId, spawning, type ChatHostGone } from '@/lib/chat'
 
 // useResolvedChat turns a /chat/:id route id into the chat, its hosting session,
@@ -22,12 +23,15 @@ export function useResolvedChat(routeId: string | undefined): {
   // The chat's hosting vessel, read by name: never the full session feed, which a chat
   // neither needs nor may wait on. (Unconditional, before any early return: Rules of Hooks.)
   const host = chat ? chatHost(chat) : undefined
-  const direct = useSession(host, { spawning: spawning(chat) })
+  // A vessel asked back 404s until the gateway recreates it, however old its chat is.
+  const reviving = revivalSpawning(useRevival(host))
+  const direct = useSession(host, { spawning: spawning(chat) || reviving })
   // Only a settled 404 proves the vessel is gone: a 5xx or an offline gateway is
   // a fetch that may yet succeed, and a Sleeping vessel still answers with its CR.
-  const gone = chatHostGone(chat, direct.error instanceof ApiError && direct.error.status === 404)
-  // A gone host has no session: the query keeps its last copy past the 404.
-  const session = gone ? undefined : direct.data
+  const missing = direct.error instanceof ApiError && direct.error.status === 404
+  const gone = chatHostGone(chat, missing && !reviving)
+  // A gone or not yet recreated host has no session: the query keeps its last copy past the 404.
+  const session = gone || missing ? undefined : direct.data
   const denied = hydrated.error instanceof ApiError && hydrated.error.noAccess
   return {
     chat,

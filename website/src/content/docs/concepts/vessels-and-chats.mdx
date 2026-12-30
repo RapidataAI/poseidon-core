@@ -65,6 +65,7 @@ Once retention deletes a sleeping vessel's disk (**Expired**):
 
 - **Restoring your own expired dashboard vessel** recreates it under its **exact same vessel name**, agent, and chat IDs so PR links, fleet trees, and URLs stay intact.
 - **Restoring someone else's chat (or a deleted chat)** forks the conversation into a new vessel with the message history intact.
+- **A chat no archive restores** still comes back as long as it holds a message: its new agent reads the first and the latest messages instead of its own record, and a note in the chat says so.
 
 <Aside type="caution">
   **Transcript archiving does not back up repository files.** Restore brings back the conversation history, never uncommitted code or files from the deleted `/data` volume.

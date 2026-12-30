@@ -518,7 +518,7 @@ func (h *sessionsHandler) getSession(w http.ResponseWriter, r *http.Request, nam
 	key := client.ObjectKey{Namespace: h.namespace, Name: name}
 	if err := h.k8s.Get(ctx, key, &v); err != nil {
 		if kerrors.IsNotFound(err) {
-			http.Error(w, "session not found", http.StatusNotFound)
+			h.writeNoSession(w, r, name)
 			return
 		}
 		slog.ErrorContext(ctx, "failed to get session", "name", name, "error", err)
@@ -528,6 +528,20 @@ func (h *sessionsHandler) getSession(w http.ResponseWriter, r *http.Request, nam
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(h.sessionResponseFromDB(ctx, &v))
+}
+
+// writeNoSession answers 404, naming to whoever manages the session why its requested vessel never started.
+func (h *sessionsHandler) writeNoSession(w http.ResponseWriter, r *http.Request, name string) {
+	if h.items != nil && grantFrom(r.Context()).Manages() {
+		reason, err := h.items.SpawnFailure(r.Context(), name)
+		if err != nil {
+			slog.WarnContext(r.Context(), "failed to read why the session did not start", "name", name, "error", err)
+		} else if reason != "" {
+			writeJSONError(w, http.StatusNotFound, "spawn_failed", "The vessel could not be started: "+reason)
+			return
+		}
+	}
+	http.Error(w, "session not found", http.StatusNotFound)
 }
 
 // deleteSession ends the session (endSession). A name with no CR and no vessel row gets 403 like any

@@ -41,6 +41,11 @@ func (s *Store) SweepGoneVessels(ctx context.Context, present []string) (int64, 
 	return marked + added, err
 }
 
+// SpawnFailure is why vessel's requested spawn has not been applied yet, "" while nothing failed.
+func (s *Store) SpawnFailure(ctx context.Context, vessel string) (string, error) {
+	return s.q.SpawnFailure(ctx, vessel)
+}
+
 // GoneVessels reports which of vessels are gone.
 func (s *Store) GoneVessels(ctx context.Context, vessels []string) (map[string]bool, error) {
 	names, err := s.q.GoneVessels(ctx, vessels)

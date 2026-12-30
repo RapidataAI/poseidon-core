@@ -163,7 +163,10 @@ How a vessel pod runs, sleeps, wakes, is reached and stays alive. Read before to
   recorded model and effort switch back onto the new CR's status. Nothing is renamed, so the
   split tree, `/agent/message`, PR wake-ups, module records and the chat's id and URL still line up. Core
   refuses (`not_resumable`) a vessel someone else owns, one whose CR still exists, and one hosting a
-  chat channel's thread, which may belong to a newer vessel; those fall back to the fork below.
+  chat channel's thread, which may belong to a newer vessel; those fall back to the fork below. The chat on screen
+  is the restored one, so nothing would show that it worked: the dashboard remembers the request
+  (`lib/revivals.ts`), polls the vessel's 404 away and shows it starting, and the restore download posts "This
+  chat is back" into every open chat of the vessel. `GET /api/sessions/{id}` names a spawn that never applied.
 - **Restore chat** (a deleted or expired chat's card, or any chat a reader may only view) spawns a
   new vessel whose chat opens on the old one's messages and tool calls, then a note linking back
   (`SpawnChat.History`), and writes `restores/<new vessel>.json`. On its first boot `poseidon-transcripts.sh
@@ -172,7 +175,18 @@ How a vessel pod runs, sleeps, wakes, is reached and stays alive. Read before to
   `poseidon-cli-claude.sh` resumes it with `--fork-session`. Only the conversation comes back,
   never the workspace. The new vessel runs the chat's recorded agent. Another harness keeps conversations
   in stores no filter cuts by chat (sqlite, per-workdir thread files), so it forks only a vessel's single
-  base chat, whose whole snapshot then unpacks in place as below; a chat sharing a vessel is not restorable.
+  base chat, whose whole snapshot then unpacks in place as below; such a chat falls back to its messages. A deleted
+  chat that shared its vessel restores at once: the vessel stays up for the others, so nothing waits for it to go.
+- **A chat no snapshot restores comes back from its recorded messages.** No snapshot (a vessel from before the
+  archive, or one that never finished a turn), a harness that cannot fork the chat out of a shared vessel, a
+  resume core refuses, a source snapshot gone by download time, or a fork the vessel cannot unpack
+  (`?from=messages`): the gateway then serves `restore` as `X-Poseidon-Restore-Scope: messages`, a text prompt of the
+  chat's first message and as many of the latest as fit 96 KiB (a harness takes it as one argv string), which
+  `poseidon-transcripts.sh` stages as `.poseidon-initial-prompt`. The chat stream drops its echo (the
+  `transcripts.salvage` relay); the note under the copied history says the agent has the messages, not the tool calls.
+  A vessel that cannot unpack its own snapshot asks the same way: its own chat gets its messages as that prompt, and
+  each other open chat gets them queued into its session. The gateway reads the snapshot through while it streams it,
+  so a broken one is never announced as restored.
 - **A vessel that lost its disk gets every chat back, in place.** Only the same vessel comes back under its name, so a
   first boot that finds the vessel's own snapshot means it was resumed or its CR outlived its PVC (a move between
   clusters, a lost disk). The gateway then streams that snapshot whole, ahead of any restore mark,
