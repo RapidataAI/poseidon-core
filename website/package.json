@@ -16,7 +16,7 @@
     "@fontsource-variable/geist": "^6.0.0",
     "@fontsource-variable/geist-mono": "^6.0.0",
     "astro": "^7.4.14",
-    "starlight-links-validator": "^0.27.1",
+    "starlight-links-validator": "^0.28.0",
     "typescript": "^6.0.0",
     "yaml": "^2.9.1"
   },

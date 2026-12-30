@@ -17,10 +17,10 @@ type MdNode = {
   type: string
   value?: string
   url?: string
-  alt?: string
+  alt?: string | null
   title?: string | null
   children?: MdNode[]
-  data?: { hProperties?: Record<string, string> }
+  data?: { hProperties?: Record<string, unknown> }
 }
 
 // Images are phrasing content: under these parents they need a paragraph around them.
