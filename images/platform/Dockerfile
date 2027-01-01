@@ -48,7 +48,7 @@ RUN case "$(dpkg --print-architecture)" in \
 
 # The dashboard's default mono face, inlined into ttyd's page: the vessel's origin can't load the dashboard's copy.
 # renovate: datasource=npm depName=@fontsource-variable/jetbrains-mono
-ARG TTYD_FONT_VERSION=6.0.1
+ARG TTYD_FONT_VERSION=6.0.3
 RUN curl -fsSL "https://cdn.jsdelivr.net/npm/@fontsource-variable/jetbrains-mono@${TTYD_FONT_VERSION}/files/jetbrains-mono-latin-wght-normal.woff2" \
         -o /tmp/ttyd-mono.woff2 \
     && printf '<style>@font-face{font-family:"JetBrains Mono Variable";font-style:normal;font-weight:100 800;font-display:swap;src:url(data:font/woff2;base64,%s) format("woff2")}</style>' \
